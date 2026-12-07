@@ -46,6 +46,13 @@ service firebase.storage {
     // Private Collector photograph copies: a thumbnail and a web-sized JPEG without
     // metadata. Each must belong to a saved photo entry, which counts towards the
     // account's limit. Nobody but the owner, including the administrator, can read them.
+    // Like the Firestore rules: only accounts with a collectorAccess/{uid} document.
+    function isCollectorPhotoOwner(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && firestore.exists(/databases/(default)/documents/collectorAccess/$(uid));
+    }
+
     function isAllowedCollectorCopy(uid, photoId, fileName) {
       return request.resource.contentType == 'image/jpeg'
         && request.resource.size > 0
@@ -59,11 +66,8 @@ service firebase.storage {
     }
 
     match /collector-photos/{uid}/{photoId}/{fileName} {
-      allow get: if isSignedIn() && request.auth.uid == uid;
-      allow create, update: if isSignedIn()
-        && request.auth.uid == uid
-        && isAllowedCollectorCopy(uid, photoId, fileName);
-      allow delete: if isSignedIn() && request.auth.uid == uid;
+      allow get, delete: if isCollectorPhotoOwner(uid);
+      allow create, update: if isCollectorPhotoOwner(uid) && isAllowedCollectorCopy(uid, photoId, fileName);
     }
 
     match /{allPaths=**} {

@@ -604,6 +604,13 @@ function renderAll() {
 
 async function loadWorkspace(user) {
   setStatus("Loading your records...");
+  if (!await data.hasAccess(user.uid)) {
+    if (state.user === user) {
+      $("collectorSignedIn").hidden = true;
+      setStatus(data.NO_ACCESS, "error");
+    }
+    return;
+  }
   await attempt(async () => {
     const { uid } = user;
     const [records, devices, photos, nominations, account] = await Promise.all([

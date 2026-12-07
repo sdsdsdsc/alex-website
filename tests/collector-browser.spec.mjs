@@ -79,13 +79,14 @@ async function openCard(card) {
 test.beforeAll(async ({ browser }) => {
   site = await startSite();
   if (hasCollectorService()) {
-    service = spawn(process.execPath, [join(process.env.COLLECTOR_REPO, "service/test/server.mjs"), JSON.stringify({ origins: [site.origin], adminUid: ADMIN })], {
+    service = spawn(process.execPath, [join(process.env.COLLECTOR_REPO, "service/test/server.mjs"), JSON.stringify({ origins: [site.origin], adminUid: ADMIN, allowedOwners: [OWNER, OTHER] })], {
       stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, GCLOUD_PROJECT: "demo-collector" }
     });
     servicePort = await new Promise((done) => { createInterface({ input: service.stdout }).once("line", (line) => done(JSON.parse(line).port)); });
   }
   await admin.reset();
   for (const uid of [ADMIN, OWNER, OTHER]) await admin.createUser(uid);
+  await admin.set(`collectorAccess/${OWNER}`, {});
   await admin.set(`devices/${DEVICE}`, {
     ownerUid: OWNER, publicKey: "-", pairedKey: "-", pairingId: "-", fingerprint: "7C41A09E", status: "active",
     createdAt: START / 1000 - 86400, keyCreatedAt: START / 1000 - 86400, lastSeenAt: START / 1000 + 18000, uploads: 10, minute: 0, minuteCount: 0
@@ -196,10 +197,15 @@ test("the owner browses, searches and annotates records on a private map", async
 test("another user and the administrator see none of it", async ({ browser }) => {
   for (const uid of [OTHER, ADMIN]) {
     const page = await openAs(browser, uid, "collector.html");
-    await expect(page.locator("#panel-overview")).toContainText("Connect your Collector");
-    await page.goto("about:blank");
-    await page.goto(`${site.origin}/collector.html#records/${RECORDS[3].id}`);
-    await expect(page.locator("#recordDetails")).toContainText("Choose a record");
+    for (const path of ["collector.html", `collector.html#records/${RECORDS[3].id}`]) {
+      await page.goto("about:blank");
+      await page.goto(`${site.origin}/${path}`);
+      await expect(page.locator("#collectorStatus")).toHaveText("The Collector is not open to this account yet.");
+      await expect(page.locator("#collectorSignedIn")).toBeHidden();
+    }
+    await page.goto(`${site.origin}/my-devices.html`);
+    await expect(page.locator("#devicesStatus")).toHaveText("The Collector is not open to this account yet.");
+    await expect(page.locator("#pairCard")).toBeHidden();
     await page.goto(`${site.origin}/nominate-place.html?collectorRecord=${RECORDS[3].id}`);
     await expect(page.locator("#nominationCollector")).toContainText("Collector record not found");
     await expect(page.locator("#nominationForm")).toBeHidden();
@@ -477,6 +483,8 @@ test("a Collector pairs, uploads a signed record, and is refused after it is rev
   expect(started.status).toBe(200);
   const answer = Buffer.from(await started.arrayBuffer());
 
+  // Until now this account had no entry in the access list.
+  await admin.set(`collectorAccess/${OTHER}`, {});
   const page = await openAs(browser, OTHER, "my-devices.html");
   await page.fill("#pairCode", "ZZZZ-ZZZZ");
   await page.getByRole("button", { name: "Find this Collector" }).click();

@@ -76,6 +76,13 @@ async function loadNominations(uid) {
 }
 
 /** Photo space for this account, or null before the first Collector is paired. */
+const NO_ACCESS = "The Collector is not open to this account yet.";
+
+/** False when the rules refuse this account. Only a message: the rules and the service decide. */
+async function hasAccess(uid) {
+  return getDoc(doc(db, "collectorAccounts", uid)).then(() => true, (error) => error?.code !== "permission-denied");
+}
+
 async function loadAccount(uid) {
   const snapshot = await getDoc(doc(db, "collectorAccounts", uid));
   return snapshot.exists() ? snapshot.data() : null;
@@ -172,8 +179,10 @@ async function callService(path, body) {
 }
 
 export {
+  NO_ACCESS,
   COLLECTOR_SERVICE_URL,
   callService,
+  hasAccess,
   loadAccount,
   loadDevices,
   loadNominations,

@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import test, { after, before, beforeEach } from "node:test";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import {
-  collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, setLogLevel, updateDoc, where, writeBatch
+  collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, setLogLevel, updateDoc, where, writeBatch
 } from "firebase/firestore";
 import { deleteObject, getBytes, getDownloadURL, listAll, ref, uploadBytes } from "firebase/storage";
 import { getCollectorNominationId } from "../heritage-engine/collector-records.js";
@@ -29,7 +29,7 @@ const files = (uid) => as(uid).storage("gs://collector-rules-test.appspot.com");
 
 const device = (extra = {}) => ({
   ownerUid: OWNER, publicKey: "k", pairedKey: "k", pairingId: "p", fingerprint: "F", status: "active",
-  createdAt: 1, keyCreatedAt: 1, lastSeenAt: 1, uploads: 0, minute: 0, minuteCount: 0, ...extra
+  createdAt: 1, keyCreatedAt: 1, lastSeenAt: 1, uploads: 0, minute: 0, minuteCount: 0, day: 0, dayCount: 0, ...extra
 });
 const record = (id = RECORD, extra = {}) => ({
   ownerUid: OWNER, installationId: DEVICE, recordUuid: id, latE7: 276200000, lonE7: 1138500000, altitudeCm: 12000,
@@ -83,6 +83,7 @@ beforeEach(async () => {
   await env.clearStorage();
   await env.withSecurityRulesDisabled(async (context) => {
     const store = context.firestore();
+    for (const uid of [OWNER, OTHER]) await setDoc(doc(store, "collectorAccess", uid), {});
     await setDoc(doc(store, "devices", DEVICE), device());
     await setDoc(doc(store, "deviceRecords", RECORD), record());
     await setDoc(doc(store, "deviceRecords", FOREIGN), record(FOREIGN, { ownerUid: OTHER }));
@@ -100,6 +101,43 @@ test("only the owner reads records and devices; other users, the administrator a
       await assertFails(getDocs(collection(store, name)));
       await assertFails(getDocs(query(collection(store, name), where("ownerUid", "==", OWNER))));
     }
+  }
+});
+
+test("without a collectorAccess entry an account can use nothing, not even its own data", async () => {
+  await addPhoto(OWNER, PHOTO);
+  const path = `collector-photos/${OWNER}/${PHOTO}/thumb.jpg`;
+  await assertSucceeds(uploadBytes(ref(files(OWNER), path), JPEG, { contentType: "image/jpeg" }));
+  await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "collectorAccess", OWNER)));
+  const store = db(OWNER);
+  for (const [name, id] of [["deviceRecords", RECORD], ["devices", DEVICE]]) {
+    await assertFails(getDoc(doc(store, name, id)));
+    await assertFails(getDocs(query(collection(store, name), where("ownerUid", "==", OWNER))));
+  }
+  await assertFails(updateDoc(doc(store, "deviceRecords", RECORD), { inboxStatus: "reviewed", updatedAt: serverTimestamp() }));
+  await assertFails(getDoc(doc(store, "collectorAccounts", OWNER)));
+  await assertFails(getDocs(collection(store, "collectorAccounts", OWNER, "photos")));
+  await assertFails(addPhoto(OWNER, "b".repeat(64), photo(), 2));
+  await assertFails(getBytes(ref(files(OWNER), path)));
+  await assertFails(uploadBytes(ref(files(OWNER), path), JPEG, { contentType: "image/jpeg" }));
+  await assertFails(deleteObject(ref(files(OWNER), path)));
+  await assertFails(nominate(OWNER, RECORD));
+  const id = "55555555-5555-4555-8555-555555555555";
+  await assertFails(setDoc(doc(service(), "deviceRecords", id), record(id)));
+  await assertFails(setDoc(doc(service(), "devices", id), device()));
+  await assertFails(setDoc(doc(service(), "collectorAccounts", "new-user"), { deviceCount: 1, photoLimit: 1, photoCount: 0 }));
+  // A nomination without a Collector needs no entry.
+  await assertSucceeds(setDoc(doc(store, "placeNominations", "manual"), nomination()));
+});
+
+test("nobody can read or change the access list, or add themselves", async () => {
+  for (const store of [db(OWNER), db(OTHER), db(ADMIN), service(), anyone()]) {
+    for (const uid of [OWNER, ADMIN, "new-user"]) {
+      await assertFails(getDoc(doc(store, "collectorAccess", uid)));
+      await assertFails(setDoc(doc(store, "collectorAccess", uid), {}));
+      await assertFails(deleteDoc(doc(store, "collectorAccess", uid)));
+    }
+    await assertFails(getDocs(collection(store, "collectorAccess")));
   }
 });
 

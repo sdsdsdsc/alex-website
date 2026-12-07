@@ -122,9 +122,17 @@ service cloud.firestore {
         && request.auth.token.get('collectorService', false) == true;
     }
 
+    // The Collector is open only to accounts with a collectorAccess/{uid} document. No rule
+    // allows writing one, so only the project owner can add or remove it, in the Firebase
+    // console. Removing it closes the Collector for that account at once.
+    function hasCollectorAccess(uid) {
+      return exists(/databases/$(database)/documents/collectorAccess/$(uid));
+    }
+
     function isDeviceDataOwner() {
       return request.auth != null
-        && resource.data.ownerUid == request.auth.uid;
+        && resource.data.ownerUid == request.auth.uid
+        && hasCollectorAccess(request.auth.uid);
     }
 
     function isUuid(value) {
@@ -134,6 +142,7 @@ service cloud.firestore {
 
     function ownsDeviceRecord(recordId) {
       return isUuid(recordId)
+        && hasCollectorAccess(request.auth.uid)
         && get(/databases/$(database)/documents/deviceRecords/$(recordId)).data.ownerUid == request.auth.uid;
     }
 
@@ -632,9 +641,10 @@ service cloud.firestore {
     function isValidNewDevice() {
       return request.resource.data.keys().hasOnly([
           'ownerUid', 'publicKey', 'pairedKey', 'pairingId', 'fingerprint', 'status', 'createdAt',
-          'keyCreatedAt', 'lastSeenAt', 'uploads', 'minute', 'minuteCount'
+          'keyCreatedAt', 'lastSeenAt', 'uploads', 'minute', 'minuteCount', 'day', 'dayCount'
         ])
         && isTrimmedString(request.resource.data.ownerUid, 128)
+        && hasCollectorAccess(request.resource.data.ownerUid)
         && request.resource.data.status == 'active'
         && request.resource.data.uploads == 0;
     }
@@ -644,7 +654,7 @@ service cloud.firestore {
     function isValidDeviceServiceUpdate() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'publicKey', 'fingerprint', 'keyCreatedAt', 'lastSeenAt', 'uploads', 'minute', 'minuteCount',
-          'status', 'revokedAt'
+          'day', 'dayCount', 'status', 'revokedAt'
         ])
         && resource.data.status == 'active'
         && request.resource.data.status in ['active', 'revoked'];
@@ -666,6 +676,7 @@ service cloud.firestore {
         && request.resource.data.payloadSha256.matches('^[0-9a-f]{64}$')
         && request.resource.data.ownerUid
           == get(/databases/$(database)/documents/devices/$(request.resource.data.installationId)).data.ownerUid
+        && hasCollectorAccess(request.resource.data.ownerUid)
         && request.resource.data.latE7 is int
         && request.resource.data.lonE7 is int
         && request.resource.data.committedAt is int
@@ -690,7 +701,7 @@ service cloud.firestore {
     }
 
     function isCollectorAccountOwner(uid) {
-      return request.auth != null && request.auth.uid == uid;
+      return request.auth != null && request.auth.uid == uid && hasCollectorAccess(uid);
     }
 
     function collectorPhotoPath(uid, photoId) {
@@ -1100,7 +1111,7 @@ service cloud.firestore {
     // Collector can store Collector photographs, up to its photoLimit.
     match /collectorAccounts/{uid} {
       allow get: if isCollectorService() || isCollectorAccountOwner(uid);
-      allow create: if isCollectorService() && request.resource.data.photoCount == 0;
+      allow create: if isCollectorService() && hasCollectorAccess(uid) && request.resource.data.photoCount == 0;
       allow update: if isValidCollectorPhotoCount(uid)
         || (
           isCollectorService()
