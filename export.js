@@ -8,7 +8,7 @@ import {
 import {
   buildPublicGraph,
   buildPublicHeritageJsonLd
-} from "./heritage-engine/export.js?v=2026-08-17-community-publication-state";
+} from "./heritage-engine/export.js?v=2026-12-06-hpr-06f";
 
 // === Firebase config (reuse your existing settings) ===
 const firebaseConfig = {

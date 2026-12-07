@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://unpkg.com; connect-src 'self' blob: https://firestore.googleapis.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://firebasestorage.googleapis.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; upgrade-insecure-requests">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="robots" content="noindex">
+  <title>My Collector | Alex's Photo Board</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous" referrerpolicy="strict-origin-when-cross-origin">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="collector.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous" referrerpolicy="strict-origin-when-cross-origin" defer></script>
+  <script type="module" src="public-nav.js"></script>
+  <script type="module" src="collector.js?v=2026-12-06-hpr-06f"></script>
+</head>
+<body>
+  <a class="skip-link" href="#collectorMain">Skip to my Collector</a>
+  <header>
+    <h1><a href="index.html" class="home-link">📸 Alex's Photo Board</a></h1>
+    <div id="public-nav"></div>
+  </header>
+
+  <main id="collectorMain" class="public-auth-page collector-page">
+    <section class="public-auth-hero" aria-labelledby="collectorTitle">
+      <p class="public-auth-hero__kicker">Private to you</p>
+      <h2 id="collectorTitle">My Collector</h2>
+      <p>Points saved on your Heritage Collector, and the photographs that belong to them. Nothing here is public. A place is published only if you nominate it and it passes the usual review.</p>
+    </section>
+
+    <section class="admin-card collector-wide" id="collectorSignedOut" hidden>
+      <h3>Sign in required</h3>
+      <p>Please sign in to see your Collector records.</p>
+      <div class="admin-actions"><a href="public-auth.html?next=collector.html">Sign in to continue</a></div>
+    </section>
+
+    <div id="collectorSignedIn" class="collector-wide" hidden>
+      <div class="collector-tabs" role="tablist" aria-label="My Collector">
+        <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview">Overview</button>
+        <button type="button" role="tab" id="tab-records" aria-controls="panel-records">Map and records</button>
+        <button type="button" role="tab" id="tab-match" aria-controls="panel-match">Match photographs</button>
+        <button type="button" role="tab" id="tab-unlinked" aria-controls="panel-unlinked">Unmatched photographs</button>
+        <a href="my-devices.html">My devices</a>
+      </div>
+
+      <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" hidden></section>
+
+      <section id="panel-records" role="tabpanel" aria-labelledby="tab-records" hidden>
+        <form id="recordFilters" class="collector-filters" role="search">
+          <label>Search<input name="text" type="search" maxlength="100" placeholder="Record ID, note or place name"></label>
+          <label>From<input name="from" type="date"></label>
+          <label>To<input name="to" type="date"></label>
+          <label>Photographs<select name="photos"><option value="">Any</option><option value="with">With photographs</option><option value="without">Without photographs</option></select></label>
+          <label>Nomination<select name="nomination"><option value="">Any</option><option value="none">Not nominated</option><option value="nominated">Nominated</option></select></label>
+          <label>Show<select name="view"><option value="current">Current records</option><option value="archived">Archived records</option></select></label>
+        </form>
+        <div class="collector-records">
+          <div id="recordList" class="collector-list" aria-label="Records, newest session first"></div>
+          <div class="collector-main">
+            <div id="recordMap" class="collector-map" aria-label="Private map of your records"></div>
+            <div id="recordDetails" class="admin-card collector-details" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-match" role="tabpanel" aria-labelledby="tab-match" hidden>
+        <div class="admin-card collector-step">
+          <h3>1. Choose photographs</h3>
+          <p>From any camera, phone, SD card or external drive. They are read on this computer. Nothing is uploaded until you save the links you confirmed.</p>
+          <div class="admin-actions">
+            <button type="button" id="chooseFiles">Choose photographs</button>
+            <button type="button" id="chooseFolder">Choose a folder</button>
+            <button type="button" id="clearImport" hidden>Start again</button>
+          </div>
+          <label class="public-auth-checkbox"><input type="checkbox" id="lookForCodes" checked><span>Look for photographs of the Collector's record ID screen</span></label>
+          <input type="file" id="photoFiles" multiple accept="image/*,.heic,.heif,.dng,.nef,.nrw,.arw,.cr2,.cr3,.raf,.orf,.rw2,.pef,.srw,.json" hidden>
+          <input type="file" id="photoFolder" multiple webkitdirectory hidden>
+          <p id="importStatus" class="admin-status" role="status" aria-live="polite"></p>
+          <details id="importProblems" hidden><summary></summary><ul></ul></details>
+        </div>
+        <div id="matchWork" hidden>
+          <div class="admin-card collector-step">
+            <h3>2. Check the cameras and limits</h3>
+            <div id="cameraList"></div>
+            <form id="matchLimits" class="collector-filters">
+              <label>Minutes before the point<input name="beforeMinutes" type="number" min="0" max="1440" required></label>
+              <label>Minutes after the point<input name="afterMinutes" type="number" min="1" max="1440" required></label>
+              <label>Distance in metres<input name="distanceMeters" type="number" min="5" max="5000" required></label>
+            </form>
+          </div>
+          <div class="admin-card collector-step">
+            <div class="collector-row">
+              <h3>3. Review the suggestions</h3>
+              <label class="collector-inline">View <select id="matchView"><option value="groups">By record</option><option value="time">By time</option></select></label>
+            </div>
+            <p>A suggestion is a guess from times and places, not evidence. Confirm only what you recognise.</p>
+            <div id="matchSummary" class="collector-chips"></div>
+            <div class="collector-records">
+              <div id="matchGroups" class="collector-list" aria-label="Groups"></div>
+              <div class="collector-main">
+                <div id="matchMap" class="collector-map collector-map--small" aria-label="Records and photograph positions"></div>
+                <div id="matchCompare" aria-live="polite"></div>
+              </div>
+            </div>
+          </div>
+          <div class="collector-savebar">
+            <label class="public-auth-checkbox"><input type="checkbox" id="keepUnmatched"><span>Also keep the photographs without a record, as unmatched</span></label>
+            <button type="button" id="saveMatches" class="admin-link-button"></button>
+            <p id="saveStatus" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-unlinked" role="tabpanel" aria-labelledby="tab-unlinked" hidden></section>
+      <p id="collectorStatus" class="admin-status" role="status" aria-live="polite"></p>
+    </div>
+
+    <dialog id="photoDialog" class="collector-dialog" aria-label="Photograph"></dialog>
+  </main>
+
+  <footer>
+    © 2025 Alex's Photo Board | All Rights Reserved
+  </footer>
+</body>
+</html>

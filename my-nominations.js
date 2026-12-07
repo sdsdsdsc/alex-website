@@ -10,6 +10,7 @@ import {
   getAuth,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+import { getShortRecordId } from "./heritage-engine/collector-records.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDr8hSSoad4Ut1v5J1r2f0eSau0msrB6V4",
@@ -129,6 +130,7 @@ function renderNominations(records) {
   records.forEach((record) => {
     const article = document.createElement("article");
     article.className = "manage-nominations-card";
+    article.id = `nomination-${record.id}`;
 
     const summary = document.createElement("div");
     summary.className = "manage-nominations-card__summary";
@@ -168,6 +170,19 @@ function renderNominations(records) {
       summary.append(heading, details);
     }
 
+    const links = document.createElement("div");
+    links.className = "admin-actions";
+    const addLink = (href, label) => {
+      const link = document.createElement("a");
+      link.href = href;
+      link.textContent = label;
+      links.appendChild(link);
+    };
+    const shortRecordId = getShortRecordId(record.sourceDeviceRecordId);
+    if (shortRecordId) addLink(`collector.html#records/${record.sourceDeviceRecordId}`, `Collector record ${shortRecordId}`);
+    if (cleanText(record.promotedPlaceId)) addLink(`place.html?id=${encodeURIComponent(record.promotedPlaceId)}`, "Open the published place");
+    if (links.childElementCount) summary.appendChild(links);
+
     article.appendChild(summary);
     container.appendChild(article);
   });
@@ -203,6 +218,8 @@ async function handleSignedInUser(user) {
   try {
     const records = await loadNominationsForUser(user);
     renderNominations(records);
+    const linkedId = window.location.hash.slice(1);
+    if (linkedId) document.getElementById(linkedId)?.scrollIntoView();
     setStatus(
       records.length === 0
         ? "No nominations are linked to this account yet."
