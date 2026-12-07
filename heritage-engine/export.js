@@ -16,6 +16,18 @@ const RELATIONSHIP_FIELDS = new Set([
   "mentions"
 ]);
 const UNSAFE_PUBLIC_EXPORT_FIELDS = new Set([
+  "sourceDeviceRecordId",
+  "sourceAttempt",
+  "evidencePhotos",
+  "ownerUid",
+  "ownerNote",
+  "ownerPlaceName",
+  "installationId",
+  "recordUuid",
+  "receiptId",
+  "payloadSha256",
+  "latE7",
+  "lonE7",
   "placeNominations",
   "evidenceImageUrl",
   "evidenceImageCaption",

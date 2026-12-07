@@ -2,8 +2,10 @@ import { initializeApp, getApp, getApps } from "https://www.gstatic.com/firebase
 import {
   addDoc,
   collection,
+  doc,
   getFirestore,
-  serverTimestamp
+  serverTimestamp,
+  setDoc
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import {
   getAuth,
@@ -19,7 +21,7 @@ import {
   buildNominationDebugSummary,
   buildNominationOwnershipMetadata,
   buildSubmittedNominationPayload
-} from "./heritage-engine/nominations.js?v=2026-08-27-period-nominations";
+} from "./heritage-engine/nominations.js?v=2026-12-06-hpr-06f";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDr8hSSoad4Ut1v5J1r2f0eSau0msrB6V4",
@@ -36,6 +38,8 @@ const auth = getAuth(app);
 const storage = getStorage(app);
 let authResolved = false;
 const debugNomination = new URLSearchParams(window.location.search).get("debugNomination") === "1";
+const collectorRecordId = new URLSearchParams(window.location.search).get("collectorRecord");
+let collectorSource = null;
 const MAX_EVIDENCE_FILE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_EVIDENCE_FILE_TYPES = new Set([
   "image/jpeg",
@@ -210,9 +214,7 @@ function buildUploadedEvidenceMetadata(user, file, storagePath, uploadedAt = ser
   };
 }
 
-function createEvidenceUploadPlan(user, file) {
-  const draftId = getRandomId();
-  const fileId = getSafeStorageFileId(file);
+function createEvidenceUploadPlan(user, file, draftId = getRandomId(), fileId = getSafeStorageFileId(file)) {
   const storagePath = `nomination-evidence/${cleanText(user.uid)}/${draftId}/${fileId}`;
   return {
     file,
@@ -230,6 +232,41 @@ async function uploadEvidenceFile(uploadPlan) {
       visibility: "nomination-private"
     }
   });
+}
+
+/** Evidence for a nomination from a Collector record: an own file first, then the ticked photographs. */
+async function createCollectorUploadPlans(user, ownFile) {
+  const draftId = getRandomId();
+  const photos = await collectorSource.getPhotos();
+  return [
+    ...(ownFile ? [createEvidenceUploadPlan(user, ownFile, draftId)] : []),
+    ...photos.map(({ photoId, file }) => createEvidenceUploadPlan(user, file, draftId, `${photoId}.jpg`))
+  ];
+}
+
+function getCollectorFields(uploadPlans) {
+  const further = uploadPlans.slice(1).map(({ storagePath }) => storagePath);
+  return { ...collectorSource.fields, ...(further.length ? { evidencePhotos: further } : {}) };
+}
+
+async function openCollectorRecord(user) {
+  collectorSource = null;
+  submitButton.disabled = true;
+  showStatus(status, "Opening your Collector record...");
+  const section = document.getElementById("nominationCollector");
+  try {
+    const { prepareCollectorNomination } = await import("./nominate-collector.js");
+    collectorSource = await prepareCollectorNomination({
+      user, recordId: collectorRecordId, form, section,
+      onPhotos: (count) => showUploadStatus(count ? `${count} Collector photograph${count === 1 ? "" : "s"} selected above.` : "No file selected.")
+    });
+  } catch (error) {
+    console.error("Collector record not opened:", error?.code || error?.name);
+    section.textContent = "Your Collector record could not be opened. Please reload the page and try again.";
+  }
+  form.hidden = !collectorSource;
+  submitButton.disabled = !collectorSource;
+  if (collectorSource) setNominationAccessState(user);
 }
 
 async function deleteUploadedEvidenceFile(uploadPlan) {
@@ -301,6 +338,7 @@ evidenceFileInput?.addEventListener("change", () => {
 onAuthStateChanged(auth, (user) => {
   authResolved = true;
   setNominationAccessState(user);
+  if (collectorRecordId && user) openCollectorRecord(user);
 });
 
 form?.addEventListener("submit", async (event) => {
@@ -332,8 +370,23 @@ form?.addEventListener("submit", async (event) => {
     return;
   }
 
-  const uploadPlan = evidenceFile ? createEvidenceUploadPlan(user, evidenceFile) : null;
-  const uploadedEvidenceMetadata = uploadPlan?.metadata || {};
+  if (collectorRecordId && !collectorSource) return;
+
+  let uploadPlans;
+  try {
+    uploadPlans = collectorSource
+      ? await createCollectorUploadPlans(user, evidenceFile)
+      : evidenceFile ? [createEvidenceUploadPlan(user, evidenceFile)] : [];
+  } catch (err) {
+    console.error("Collector photographs not read:", err?.code || err?.name);
+    showStatus(status, "A selected photograph could not be read. Please try again.", "error");
+    return;
+  }
+  const uploadPlan = uploadPlans[0] || null;
+  const uploadedEvidenceMetadata = {
+    ...uploadPlan?.metadata,
+    ...(collectorSource ? getCollectorFields(uploadPlans) : {})
+  };
 
   let payload;
   try {
@@ -361,14 +414,24 @@ form?.addEventListener("submit", async (event) => {
   try {
     if (uploadPlan) {
       showUploadStatus("Uploading evidence image...");
-      await uploadEvidenceFile(uploadPlan);
+      for (const plan of uploadPlans) await uploadEvidenceFile(plan);
       uploadSucceeded = true;
       showUploadStatus("Upload complete.", "success");
     }
 
-    await addDoc(collection(db, "placeNominations"), payload);
+    if (collectorSource) {
+      // The rules accept only this document ID, so one record cannot be nominated twice.
+      await setDoc(doc(db, "placeNominations", collectorSource.nominationId), payload);
+    } else {
+      await addDoc(collection(db, "placeNominations"), payload);
+    }
     form.reset();
     fillNominationCoordinates();
+    if (collectorSource) {
+      form.hidden = true;
+      await collectorSource.showExisting().catch(() => false);
+      document.getElementById("nominationCollector").scrollIntoView();
+    }
     showUploadStatus("No file selected.");
     showStatus(
       status,
@@ -380,7 +443,7 @@ form?.addEventListener("submit", async (event) => {
     const isStorageError = Boolean(err?.code?.startsWith("storage/"));
     if (uploadSucceeded && uploadPlan && !isStorageError) {
       try {
-        await deleteUploadedEvidenceFile(uploadPlan);
+        for (const plan of uploadPlans) await deleteUploadedEvidenceFile(plan);
         uploadCleanup = "deleted-uploaded-evidence";
         showUploadStatus("Upload removed after nomination submission failed.", "error");
       } catch (cleanupErr) {
@@ -402,6 +465,11 @@ form?.addEventListener("submit", async (event) => {
       uploadCleanup
     };
     console.error("Nomination submission failed:", JSON.stringify(failureSummary));
+    if (collectorSource && await collectorSource.showExisting().catch(() => false)) {
+      form.hidden = true;
+      document.getElementById("nominationCollector").scrollIntoView();
+      return;
+    }
     showStatus(
       status,
       isStorageError

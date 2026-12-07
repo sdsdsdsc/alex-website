@@ -32,6 +32,12 @@ const UPLOADED_EVIDENCE_FIELDS = Object.freeze([
   "evidenceUploadedAt",
   "evidenceUploadedByUid"
 ]);
+// Private links to a Heritage Collector record. firestore.rules checks who owns it.
+const COLLECTOR_NOMINATION_FIELDS = Object.freeze([
+  "sourceDeviceRecordId",
+  "sourceAttempt",
+  "evidencePhotos"
+]);
 const PUBLIC_NOMINATION_FIELDS = Object.freeze([
   "title",
   "assetType",
@@ -54,6 +60,7 @@ const PUBLIC_NOMINATION_FIELDS = Object.freeze([
   "evidencePermissionConfirmed",
   "evidenceVisibility",
   ...UPLOADED_EVIDENCE_FIELDS,
+  ...COLLECTOR_NOMINATION_FIELDS,
   "nominatorDisplayName",
   "nominatorEmail",
   "organisationName",
@@ -470,6 +477,12 @@ function buildSubmittedNominationPayload(values = {}, timestamps = {}) {
   if (lat !== null) payload.lat = lat;
   if (lng !== null) payload.lng = lng;
 
+  if (cleanText(cleanValues.sourceDeviceRecordId)) {
+    COLLECTOR_NOMINATION_FIELDS.forEach((field) => {
+      if (cleanValues[field] !== undefined) payload[field] = cleanValues[field];
+    });
+  }
+
   ["createdAt", "updatedAt", "submittedAt"].forEach((field) => {
     if (timestamps[field]) payload[field] = timestamps[field];
   });
@@ -534,6 +547,7 @@ function buildNominationDebugSummary(payload = {}) {
 }
 
 export {
+  COLLECTOR_NOMINATION_FIELDS,
   EVIDENCE_RIGHTS_STATUSES,
   FIELD_LIMITS,
   NOMINATION_EVIDENCE_ALLOWED_CONTENT_TYPES,

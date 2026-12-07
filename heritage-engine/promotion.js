@@ -30,6 +30,18 @@ const PUBLIC_PROMOTION_EVIDENCE_RIGHTS_STATUSES = Object.freeze([
   "public-domain-or-open-license"
 ]);
 const PRIVATE_PROMOTION_FIELDS = Object.freeze([
+  "sourceDeviceRecordId",
+  "sourceAttempt",
+  "evidencePhotos",
+  "ownerUid",
+  "ownerNote",
+  "ownerPlaceName",
+  "installationId",
+  "recordUuid",
+  "receiptId",
+  "payloadSha256",
+  "latE7",
+  "lonE7",
   "evidenceImageUrl",
   "evidenceImageCaption",
   "evidenceSourceCredit",

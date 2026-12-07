@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "test": "npm run validate:provincial-heritage && npm run test:provincial-heritage && npm run check:provincial-heritage && npm run validate:official-heritage-map && npm run test:official-heritage-map && npm run check:official-heritage-map && npm run test:provincial-heritage-map && npm run test:admin-auth && npm run test:payload && npm run test:promotion && npm run test:place-contributions && npm run test:rules && npm run test:storage-rules",
+    "test": "npm run validate:provincial-heritage && npm run test:provincial-heritage && npm run check:provincial-heritage && npm run validate:official-heritage-map && npm run test:official-heritage-map && npm run check:official-heritage-map && npm run test:provincial-heritage-map && npm run test:admin-auth && npm run test:payload && npm run test:promotion && npm run test:place-contributions && npm run test:rules && npm run test:storage-rules && npm run test:collector && npm run test:collector-rules",
     "validate:provincial-heritage": "node scripts/validate-provincial-heritage-data.mjs",
     "generate:provincial-heritage": "node scripts/generate-provincial-heritage-geojson.mjs",
     "check:provincial-heritage": "node scripts/generate-provincial-heritage-geojson.mjs --check",
@@ -17,6 +17,9 @@
     "test:promotion": "node --test tests/promotion.test.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project alex-photo-board-test \"node --test tests/firestore.rules.test.mjs\"",
     "test:storage-rules": "firebase emulators:exec --only storage --project alex-photo-board-test \"node --test tests/storage.rules.test.mjs\"",
+    "test:collector": "node --test tests/collector-matching.test.mjs",
+    "test:collector-rules": "firebase emulators:exec --only firestore,storage --project alex-photo-board-test \"node --test tests/collector.rules.test.mjs\"",
+    "test:collector-browser": "node scripts/test-collector-browser.mjs",
     "import:places": "node scripts/import-community-places.js"
   },
   "dependencies": {

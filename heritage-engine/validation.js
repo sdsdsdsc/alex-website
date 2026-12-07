@@ -27,6 +27,18 @@ const PUBLIC_RECORD_STATUSES = Object.freeze([
 ]);
 
 const UNSAFE_PUBLIC_FIELD_NAMES = Object.freeze([
+  "sourceDeviceRecordId",
+  "sourceAttempt",
+  "evidencePhotos",
+  "ownerUid",
+  "ownerNote",
+  "ownerPlaceName",
+  "installationId",
+  "recordUuid",
+  "receiptId",
+  "payloadSha256",
+  "latE7",
+  "lonE7",
   "publicUsers",
   "placeNominations",
   "evidenceImageUrl",

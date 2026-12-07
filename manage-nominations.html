@@ -45,7 +45,7 @@
       buildPromotionUpdatePayload,
       buildPublicPlacePayloadFromNomination,
       shouldAllowPromotion
-    } from "./heritage-engine/promotion.js?v=2026-08-27-period-nominations";
+    } from "./heritage-engine/promotion.js?v=2026-12-06-hpr-06f";
 
     const firebaseConfig = {
       apiKey: "AIzaSyDr8hSSoad4Ut1v5J1r2f0eSau0msrB6V4",
@@ -344,6 +344,30 @@
       return `${(size / (1024 * 1024)).toFixed(1)} MB`;
     }
 
+    function appendStoredEvidencePreview(section, storagePath, alt) {
+      const previewStatus = document.createElement("p");
+      previewStatus.className = "admin-help-note";
+      previewStatus.textContent = "Loading private uploaded evidence preview...";
+      section.appendChild(previewStatus);
+
+      getDownloadURL(storageRef(storage, storagePath))
+        .then((downloadUrl) => {
+          const preview = document.createElement("img");
+          preview.className = "manage-nominations-card__evidence-preview";
+          preview.src = downloadUrl;
+          preview.alt = alt || "Uploaded evidence image preview";
+          preview.loading = "lazy";
+          previewStatus.replaceWith(preview);
+        })
+        .catch((err) => {
+          console.warn("Uploaded evidence preview unavailable:", {
+            code: err?.code || "",
+            message: err?.message || ""
+          });
+          previewStatus.textContent = "Private uploaded evidence preview is unavailable. Check admin sign-in and Storage rules.";
+        });
+    }
+
     function renderEvidenceSection(record) {
       const evidenceUrl = cleanText(record.evidenceImageUrl) || cleanText(record.photoUrl);
       const evidenceCaption = cleanText(record.evidenceImageCaption) || cleanText(record.photoDescription);
@@ -371,6 +395,7 @@
         && !evidenceFileContentType
         && !evidenceFileSize
         && !evidenceUploadedByUid
+        && !cleanText(record.sourceDeviceRecordId)
       ) return null;
 
       const section = document.createElement("section");
@@ -424,27 +449,17 @@
       }
 
       if (evidenceStoragePath && evidenceFileContentType.startsWith("image/")) {
-        const previewStatus = document.createElement("p");
-        previewStatus.className = "admin-help-note";
-        previewStatus.textContent = "Loading private uploaded evidence preview...";
-        section.appendChild(previewStatus);
-
-        getDownloadURL(storageRef(storage, evidenceStoragePath))
-          .then((downloadUrl) => {
-            const preview = document.createElement("img");
-            preview.className = "manage-nominations-card__evidence-preview";
-            preview.src = downloadUrl;
-            preview.alt = evidenceCaption || evidenceFileName || "Uploaded evidence image preview";
-            preview.loading = "lazy";
-            previewStatus.replaceWith(preview);
-          })
-          .catch((err) => {
-            console.warn("Uploaded evidence preview unavailable:", {
-              code: err?.code || "",
-              message: err?.message || ""
-            });
-            previewStatus.textContent = "Private uploaded evidence preview is unavailable. Check admin sign-in and Storage rules.";
-          });
+        appendStoredEvidencePreview(section, evidenceStoragePath, evidenceCaption || evidenceFileName);
+      }
+      const furtherPhotos = Array.isArray(record.evidencePhotos) ? record.evidencePhotos : [];
+      furtherPhotos.filter(cleanText).forEach((photo, index) => {
+        appendStoredEvidencePreview(section, cleanText(photo), `Further photograph ${index + 1}`);
+      });
+      if (cleanText(record.sourceDeviceRecordId)) {
+        const collectorNote = document.createElement("p");
+        collectorNote.className = "admin-help-note";
+        collectorNote.textContent = "Prepared from the nominator's private Collector record. The location above is the one they propose. Their original measurement stays private.";
+        section.appendChild(collectorNote);
       }
 
       return section;

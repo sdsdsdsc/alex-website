@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { makeSyntheticGeneralizedPointContract } from "./fixtures/generalized-point-contract.mjs";
 
 const APP_ORIGIN = "http://127.0.0.1:4173";
-const NOMINATION_UPLOAD_MODULE_VERSION = "2026-08-27-period-nominations";
+const NOMINATION_UPLOAD_MODULE_VERSION = "2026-12-06-hpr-06f";
 const PLACE_CONTRIBUTION_UPLOAD_MODULE_VERSION = "2026-07-11-13d-public-reply-query";
 const COMMUNITY_PUBLICATION_VERSION = "2026-08-17-community-publication-state";
+const EXPORT_PAGE_VERSION = "2026-12-06-hpr-06f";
 const MAP_PAGE_VERSION = "2026-11-08-pink-project-area";
 const OFFICIAL_HERITAGE_PREVIEW_VERSION = "2026-08-09-kuixing-pavilion-point";
 const OFFICIAL_CATEGORY_VERSION = "2026-11-04-solid-map-symbols";
@@ -2446,7 +2447,7 @@ test("public-route browser coverage uses fixtures instead of the live placeholde
   expect(browserTestSource).not.toContain(livePlaceholderId);
 
   const exportHtml = await (await page.request.get("/export.html")).text();
-  expect(exportHtml).toContain(`export.js?v=${COMMUNITY_PUBLICATION_VERSION}`);
-  const exportScript = await (await page.request.get(`/export.js?v=${COMMUNITY_PUBLICATION_VERSION}`)).text();
-  expect(exportScript).toContain(`./heritage-engine/export.js?v=${COMMUNITY_PUBLICATION_VERSION}`);
+  expect(exportHtml).toContain(`export.js?v=${EXPORT_PAGE_VERSION}`);
+  const exportScript = await (await page.request.get(`/export.js?v=${EXPORT_PAGE_VERSION}`)).text();
+  expect(exportScript).toContain(`./heritage-engine/export.js?v=${EXPORT_PAGE_VERSION}`);
 });

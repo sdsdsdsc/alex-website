@@ -115,8 +115,77 @@ service cloud.firestore {
         );
     }
 
+    // The Collector upload service signs in with its own custom claim instead of
+    // using an administrator key, so these rules limit it to the device collections.
+    function isCollectorService() {
+      return request.auth != null
+        && request.auth.token.get('collectorService', false) == true;
+    }
+
+    function isDeviceDataOwner() {
+      return request.auth != null
+        && resource.data.ownerUid == request.auth.uid;
+    }
+
+    function isUuid(value) {
+      return value is string
+        && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+    }
+
+    function ownsDeviceRecord(recordId) {
+      return isUuid(recordId)
+        && get(/databases/$(database)/documents/deviceRecords/$(recordId)).data.ownerUid == request.auth.uid;
+    }
+
+    // One nomination per Collector record: its document ID is derived from the private
+    // record ID, so a second one collides. Another attempt is possible only after the
+    // previous one was rejected. The hash does not reveal the record or the device.
+    function collectorNominationId(recordId, attempt) {
+      return hashing.sha256('HC-NOMINATION:' + recordId + ':' + string(attempt)).toHexString().lower();
+    }
+
+    function isValidCollectorSource(nominationId) {
+      return !request.resource.data.keys().hasAny(['sourceDeviceRecordId', 'sourceAttempt'])
+        || (
+          ownsDeviceRecord(request.resource.data.sourceDeviceRecordId)
+          && request.resource.data.sourceAttempt is int
+          && request.resource.data.sourceAttempt >= 1
+          && request.resource.data.sourceAttempt <= 5
+          && nominationId == collectorNominationId(
+            request.resource.data.sourceDeviceRecordId,
+            request.resource.data.sourceAttempt
+          )
+          && (
+            request.resource.data.sourceAttempt == 1
+            || get(/databases/$(database)/documents/placeNominations/$(collectorNominationId(
+              request.resource.data.sourceDeviceRecordId,
+              request.resource.data.sourceAttempt - 1
+            ))).data.nominationStatus == 'rejected'
+          )
+        );
+    }
+
+    // Storage paths of further selected Collector photographs, next to the one uploaded
+    // evidence image. storage.rules checks each file's type and size. One joined pattern
+    // keeps the whole nomination within the limit of 1,000 expressions per request.
+    function isValidEvidencePhotos() {
+      return !hasField('evidencePhotos')
+        || (
+          request.resource.data.evidencePhotos is list
+          && hasUploadedEvidencePath()
+          && hasField('sourceDeviceRecordId')
+          && request.resource.data.evidencePhotos.join(' ').matches(
+            '^nomination-evidence/' + request.auth.uid + '/[A-Za-z0-9-]{1,64}/[0-9a-f]{64}[.]jpg'
+            + '( nomination-evidence/' + request.auth.uid + '/[A-Za-z0-9-]{1,64}/[0-9a-f]{64}[.]jpg){0,4}$'
+          )
+        );
+    }
+
     function hasValidNominationFields() {
       return request.resource.data.keys().hasOnly([
+          'sourceDeviceRecordId',
+          'sourceAttempt',
+          'evidencePhotos',
           'title',
           'assetType',
           'period',
@@ -181,9 +250,10 @@ service cloud.firestore {
         ]);
     }
 
-    function isValidNominationCreate() {
+    function isValidNominationCreate(nominationId) {
       return hasValidNominationFields()
         && request.auth != null
+        && !isCollectorService()
         && isTrimmedString(request.resource.data.title, 160)
         && isTrimmedString(request.resource.data.address, 1000)
         && isTrimmedString(request.resource.data.description, 5000)
@@ -213,7 +283,9 @@ service cloud.firestore {
           || request.resource.data.get('evidenceVisibility', '') == ''
           || request.resource.data.get('evidenceVisibility', '') == 'nomination-private'
         )
-        && isValidUploadedEvidenceMetadata();
+        && isValidUploadedEvidenceMetadata()
+        && isValidCollectorSource(nominationId)
+        && isValidEvidencePhotos();
     }
 
     function isValidNominationReviewStatus(value) {
@@ -429,6 +501,7 @@ service cloud.firestore {
 
     function isValidPlaceContributionCreate() {
       return request.auth != null
+        && !isCollectorService()
         && hasValidPlaceContributionCreateFields()
         && isTrimmedString(request.resource.data.placeId, 160)
         && request.resource.data.submittedByUid == request.auth.uid
@@ -538,8 +611,217 @@ service cloud.firestore {
         'submittedByUid',
         'submitterEmail',
         'submitterDisplayName',
-        'reviewedByUid'
+        'reviewedByUid',
+        'sourceDeviceRecordId',
+        'sourceAttempt',
+        'evidencePhotos',
+        'ownerUid',
+        'ownerNote',
+        'ownerPlaceName',
+        'installationId',
+        'recordUuid',
+        'receiptId',
+        'payloadSha256',
+        'latE7',
+        'lonE7'
       ]);
+    }
+
+    // ---- Heritage Collector: private devices, records and photographs ----
+
+    function isValidNewDevice() {
+      return request.resource.data.keys().hasOnly([
+          'ownerUid', 'publicKey', 'pairedKey', 'pairingId', 'fingerprint', 'status', 'createdAt',
+          'keyCreatedAt', 'lastSeenAt', 'uploads', 'minute', 'minuteCount'
+        ])
+        && isTrimmedString(request.resource.data.ownerUid, 128)
+        && request.resource.data.status == 'active'
+        && request.resource.data.uploads == 0;
+    }
+
+    // The service can renew a key, count uploads and revoke. It can never move a
+    // device to another owner or bring a revoked one back.
+    function isValidDeviceServiceUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'publicKey', 'fingerprint', 'keyCreatedAt', 'lastSeenAt', 'uploads', 'minute', 'minuteCount',
+          'status', 'revokedAt'
+        ])
+        && resource.data.status == 'active'
+        && request.resource.data.status in ['active', 'revoked'];
+    }
+
+    function isOptionalInt(fieldName) {
+      return !hasField(fieldName) || request.resource.data[fieldName] is int;
+    }
+
+    function isValidNewDeviceRecord(recordId) {
+      return isUuid(recordId)
+        && request.resource.data.keys().hasOnly([
+          'ownerUid', 'installationId', 'recordUuid', 'latE7', 'lonE7', 'altitudeCm', 'gpsUtcMs', 'satellites',
+          'hdopCenti', 'gpsDate', 'payloadSha256', 'receiptId', 'committedAt', 'inboxStatus', 'schemaVersion'
+        ])
+        && request.resource.data.recordUuid == recordId
+        && isUuid(request.resource.data.installationId)
+        && isUuid(request.resource.data.receiptId)
+        && request.resource.data.payloadSha256.matches('^[0-9a-f]{64}$')
+        && request.resource.data.ownerUid
+          == get(/databases/$(database)/documents/devices/$(request.resource.data.installationId)).data.ownerUid
+        && request.resource.data.latE7 is int
+        && request.resource.data.lonE7 is int
+        && request.resource.data.committedAt is int
+        && isOptionalInt('altitudeCm')
+        && isOptionalInt('gpsUtcMs')
+        && isOptionalInt('satellites')
+        && isOptionalInt('hdopCenti')
+        && isOptionalString('gpsDate', 10)
+        && request.resource.data.inboxStatus == 'new'
+        && request.resource.data.schemaVersion == 1;
+    }
+
+    // The original measurement is immutable, for its owner too.
+    function isValidDeviceRecordOwnerUpdate() {
+      return isDeviceDataOwner()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['inboxStatus', 'ownerNote', 'ownerPlaceName', 'updatedAt'])
+        && request.resource.data.inboxStatus in ['new', 'reviewed', 'archived']
+        && isOptionalString('ownerNote', 2000)
+        && isOptionalString('ownerPlaceName', 120)
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function isCollectorAccountOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function collectorPhotoPath(uid, photoId) {
+      return /databases/$(database)/documents/collectorAccounts/$(uid)/photos/$(photoId);
+    }
+
+    // photoCount counts every photograph ever added, so removing and adding again
+    // cannot pass the account's storage limit.
+    function isValidCollectorPhotoCount(uid) {
+      return isCollectorAccountOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photoCount', 'lastPhotoId'])
+        && request.resource.data.photoCount == resource.data.photoCount + 1
+        && request.resource.data.photoCount <= resource.data.photoLimit
+        && request.resource.data.lastPhotoId.matches('^[0-9a-f]{64}$')
+        && !exists(collectorPhotoPath(uid, request.resource.data.lastPhotoId))
+        && existsAfter(collectorPhotoPath(uid, request.resource.data.lastPhotoId));
+    }
+
+    function isShortText(map, key, maxLength) {
+      return !(key in map) || (map[key] is string && map[key].size() <= maxLength);
+    }
+
+    function isNumberBetween(map, key, low, high) {
+      return !(key in map) || (map[key] is number && map[key] >= low && map[key] <= high);
+    }
+
+    function isValidPhotoOriginal(original) {
+      return original is map
+        && original.keys().hasOnly([
+          'fileName', 'fileSize', 'contentType', 'capturedLocal', 'offsetMinutes', 'timeSource', 'lat', 'lng',
+          'altitude', 'cameraMake', 'cameraModel', 'recordReference'
+        ])
+        && original.keys().hasAll(['fileName', 'fileSize', 'timeSource'])
+        && isShortText(original, 'fileName', 255)
+        && isNumberBetween(original, 'fileSize', 1, 2147483647)
+        && isShortText(original, 'contentType', 80)
+        && isShortText(original, 'capturedLocal', 30)
+        && isNumberBetween(original, 'offsetMinutes', -900, 900)
+        && original.timeSource in ['exif', 'gps', 'file-modified', 'none']
+        && isNumberBetween(original, 'lat', -90, 90)
+        && isNumberBetween(original, 'lng', -180, 180)
+        && isNumberBetween(original, 'altitude', -2000, 20000)
+        && isShortText(original, 'cameraMake', 100)
+        && isShortText(original, 'cameraModel', 100)
+        && isShortText(original, 'recordReference', 64);
+    }
+
+    function isValidPhotoMatch(link) {
+      return link is map
+        && link.keys().hasOnly(['method', 'timeDeltaS', 'distanceM', 'clockCorrectionS', 'reasons'])
+        && link.method in ['record-id', 'record-id-sequence', 'time-location', 'time', 'location', 'manual', 'none']
+        && isNumberBetween(link, 'timeDeltaS', -315360000, 315360000)
+        && isNumberBetween(link, 'distanceM', 0, 21000000)
+        && isNumberBetween(link, 'clockCorrectionS', -315360000, 315360000)
+        && (
+          !('reasons' in link)
+          || (link.reasons is list && link.reasons.size() <= 8 && link.reasons.join('').size() <= 1600)
+        );
+    }
+
+    function isValidPhotoHistoryEntry(entry) {
+      return entry.keys().hasOnly(['at', 'action', 'recordUuid', 'method'])
+        && entry.at is int
+        && entry.action in ['added', 'assigned', 'moved', 'unassigned', 'role']
+        && isShortText(entry, 'method', 30)
+        && (entry.get('recordUuid', null) == null || isUuid(entry.recordUuid));
+    }
+
+    function isValidCollectorPhoto() {
+      return request.resource.data.keys().hasOnly([
+          'state', 'original', 'recordUuid', 'role', 'matching', 'note', 'history', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'state', 'original', 'recordUuid', 'role', 'matching', 'history', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.state == 'saved'
+        && isValidPhotoOriginal(request.resource.data.original)
+        && (request.resource.data.recordUuid == null || ownsDeviceRecord(request.resource.data.recordUuid))
+        && request.resource.data.role in ['photo', 'record-id']
+        && isValidPhotoMatch(request.resource.data.matching)
+        && isOptionalString('note', 2000)
+        && request.resource.data.history is list
+        && request.resource.data.history.size() >= 1
+        && request.resource.data.history.size() <= 200
+        && isValidPhotoHistoryEntry(request.resource.data.history[request.resource.data.history.size() - 1])
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function isNewPhotoHistory() {
+      return request.resource.data.history.size() == 1
+        && request.resource.data.createdAt == request.time;
+    }
+
+    function isValidCollectorPhotoCreate(uid, photoId) {
+      return isCollectorAccountOwner(uid)
+        && isValidCollectorPhoto()
+        && isNewPhotoHistory()
+        && getAfter(/databases/$(database)/documents/collectorAccounts/$(uid)).data.lastPhotoId == photoId
+        && getAfter(/databases/$(database)/documents/collectorAccounts/$(uid)).data.photoCount
+          == get(/databases/$(database)/documents/collectorAccounts/$(uid)).data.photoCount + 1;
+    }
+
+    // Original photo metadata never changes, and earlier history entries stay.
+    function isValidCollectorPhotoEdit(uid) {
+      return isCollectorAccountOwner(uid)
+        && resource.data.state == 'saved'
+        && isValidCollectorPhoto()
+        && request.resource.data.original == resource.data.original
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.history.size() >= resource.data.history.size()
+        && request.resource.data.history.size() <= resource.data.history.size() + 1
+        && request.resource.data.history[0:resource.data.history.size()] == resource.data.history
+        && (
+          request.resource.data.history.size() > resource.data.history.size()
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['recordUuid', 'role', 'matching'])
+        );
+    }
+
+    // Removing a photograph erases its private details. Only the emptied entry stays.
+    function isValidCollectorPhotoRemoval(uid) {
+      return isCollectorAccountOwner(uid)
+        && request.resource.data.keys().hasOnly(['state', 'updatedAt'])
+        && request.resource.data.state == 'removed'
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function isValidCollectorPhotoReturn(uid) {
+      return isCollectorAccountOwner(uid)
+        && resource.data.state == 'removed'
+        && isValidCollectorPhoto()
+        && isNewPhotoHistory();
     }
 
     function touchesCommunityPlacePromotionFields() {
@@ -681,6 +963,7 @@ service cloud.firestore {
 
     function isValidPlaceContributionReplyCreate() {
       return request.auth != null
+        && !isCollectorService()
         && hasValidPlaceContributionReplyCreateFields()
         && isTrimmedString(request.resource.data.placeId, 160)
         && isTrimmedString(request.resource.data.contributionId, 120)
@@ -771,13 +1054,67 @@ service cloud.firestore {
     }
 
     match /placeNominations/{nominationId} {
-      allow create: if isValidNominationCreate();
+      allow create: if isValidNominationCreate(nominationId);
       allow read: if isAdmin() || isNominationOwner();
       allow update: if isAdmin() && (
         isValidNominationReviewUpdate()
         || isValidNominationPromotionUpdate()
       );
       allow delete: if false;
+    }
+
+    // Collector data is private to its owner. The administrator has no access to it.
+    match /devices/{installationId} {
+      allow get: if isCollectorService() || isDeviceDataOwner();
+      allow list: if isDeviceDataOwner();
+      allow create: if isCollectorService() && isUuid(installationId) && isValidNewDevice();
+      allow update: if isCollectorService() && isValidDeviceServiceUpdate();
+      allow delete: if false;
+    }
+
+    match /devicePairings/{pairingId} {
+      allow get, create, update: if isCollectorService();
+    }
+
+    match /devicePairingCodes/{codeHash} {
+      allow get, create, update, delete: if isCollectorService();
+    }
+
+    match /devicePairingSlots/{installationId} {
+      allow get, create, update: if isCollectorService();
+    }
+
+    match /collectorLimits/{limitId} {
+      allow get, create, update: if isCollectorService();
+    }
+
+    match /deviceRecords/{recordId} {
+      allow get: if isCollectorService() || isDeviceDataOwner();
+      allow list: if isDeviceDataOwner();
+      allow create: if isCollectorService() && isValidNewDeviceRecord(recordId);
+      allow update: if isValidDeviceRecordOwnerUpdate();
+      allow delete: if false;
+    }
+
+    // Created by the service at the first pairing: only an account with a paired
+    // Collector can store Collector photographs, up to its photoLimit.
+    match /collectorAccounts/{uid} {
+      allow get: if isCollectorService() || isCollectorAccountOwner(uid);
+      allow create: if isCollectorService() && request.resource.data.photoCount == 0;
+      allow update: if isValidCollectorPhotoCount(uid)
+        || (
+          isCollectorService()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceCount'])
+        );
+
+      match /photos/{photoId} {
+        allow read: if isCollectorAccountOwner(uid);
+        allow create: if isValidCollectorPhotoCreate(uid, photoId);
+        allow update: if isValidCollectorPhotoEdit(uid)
+          || isValidCollectorPhotoRemoval(uid)
+          || isValidCollectorPhotoReturn(uid);
+        allow delete: if false;
+      }
     }
 
     // Default deny for anything not explicitly allowed in this review draft.

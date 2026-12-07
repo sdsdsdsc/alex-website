@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://collector-214395622099.us-central1.run.app; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; upgrade-insecure-requests">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="robots" content="noindex">
+  <title>My Devices | Alex's Photo Board</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="collector.css">
+  <script type="module" src="public-nav.js"></script>
+  <script type="module" src="my-devices.js?v=2026-12-06-hpr-06f"></script>
+</head>
+<body>
+  <a class="skip-link" href="#devicesMain">Skip to my devices</a>
+  <header>
+    <h1><a href="index.html" class="home-link">📸 Alex's Photo Board</a></h1>
+    <div id="public-nav"></div>
+  </header>
+
+  <main id="devicesMain" class="public-auth-page">
+    <section class="public-auth-hero" aria-labelledby="devicesTitle">
+      <p class="public-auth-hero__kicker">Private to you</p>
+      <h2 id="devicesTitle">My devices</h2>
+      <p>Pair a Heritage Collector with your account, check when it last synced, or stop a lost one from uploading.</p>
+    </section>
+
+    <section class="public-auth-layout" aria-label="My devices page">
+      <aside class="public-auth-note">
+        <h3>How pairing works</h3>
+        <ol class="collector-steps">
+          <li>On the Collector, open the Sync page and hold OK for the Device screen.</li>
+          <li>Press OK to start. It shows a code and a key number.</li>
+          <li>Type the code here. Check that both key numbers are the same.</li>
+          <li>Press OK on the Collector to finish.</li>
+        </ol>
+        <p>Never type a code that someone else sends you. A paired device can only add points to your private records. It cannot read your account or your photographs.</p>
+        <div class="admin-actions"><a href="collector.html">Back to My Collector</a></div>
+      </aside>
+
+      <div class="public-auth-panels">
+        <section class="admin-card" id="devicesSignedOut" hidden>
+          <h3>Sign in required</h3>
+          <p>Please sign in to pair or manage a Collector.</p>
+          <div class="admin-actions"><a href="public-auth.html?next=my-devices.html">Sign in to continue</a></div>
+        </section>
+        <section class="admin-card" id="pairCard" aria-labelledby="pairTitle" hidden>
+          <h3 id="pairTitle">Pair a Collector</h3>
+          <form id="pairForm" class="admin-form">
+            <label for="pairCode">Code on the Collector's screen</label>
+            <input id="pairCode" name="code" class="collector-code" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" required>
+            <button type="submit">Find this Collector</button>
+          </form>
+          <div id="pairConfirm" hidden></div>
+          <p id="pairStatus" class="admin-status" role="status" aria-live="polite"></p>
+        </section>
+        <section class="admin-card" id="devicesCard" aria-labelledby="deviceListTitle" hidden>
+          <h3 id="deviceListTitle">Your devices</h3>
+          <div id="deviceList" class="my-nominations-list"></div>
+          <p id="devicesStatus" class="admin-status" role="status" aria-live="polite"></p>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    © 2025 Alex's Photo Board | All Rights Reserved
+  </footer>
+</body>
+</html>
