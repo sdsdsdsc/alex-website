@@ -315,6 +315,21 @@ const formatZone = (minutes) => `UTC${minutes < 0 ? "-" : "+"}${String(Math.floo
 
 // ---- Matching -----------------------------------------------------------------------------------
 
+const RESTORED = "Already saved in your workspace. Its missing picture has now been stored";
+
+/** Choosing a saved photograph again completes it when its picture never arrived. */
+async function restorePictures(item) {
+  try {
+    const restored = await data.restorePhotoImages(state.user.uid, item.id, await makeStoredCopies(item));
+    if (restored) return RESTORED;
+  } catch (error) {
+    console.error("Saved picture not checked:", error?.code || error?.name);
+  } finally {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  }
+  return "Already saved in your workspace";
+}
+
 async function importFiles(fileList) {
   const files = [...fileList].filter((file) => !file.name.startsWith("."));
   if (!files.length || state.saving) return;
@@ -330,14 +345,17 @@ async function importFiles(fileList) {
     } catch {
       item = { problem: "Could not be read" };
     }
-    if (!item.problem && known.has(item.id)) item = { problem: state.photos.some((photo) => photo.id === item.id) ? "Already saved in your workspace" : "The same photograph is already in this import" };
+    if (!item.problem && known.has(item.id)) {
+      const saved = state.photos.some((photo) => photo.id === item.id);
+      item = { problem: saved ? await restorePictures(item) : "The same photograph is already in this import" };
+    }
     if (item.problem) problems.push(`${file.name}: ${item.problem}`);
     else {
       known.add(item.id);
       state.items.push(item);
     }
   }
-  $("importStatus").textContent = `${plural(state.items.length, "photograph")} ready. Nothing has been uploaded.`;
+  $("importStatus").textContent = `${plural(state.items.length, "photograph")} ready. ${problems.some((problem) => problem.endsWith(RESTORED)) ? "No new photograph" : "Nothing"} has been uploaded.`;
   const list = $("importProblems");
   list.hidden = !problems.length;
   list.querySelector("summary").textContent = `${plural(problems.length, "file")} left out`;

@@ -292,6 +292,19 @@ test("photographs from several cameras are matched, confirmed and saved", async 
   await expect(page.locator("#collectorStatus")).toHaveText("");
   await page.setInputFiles("#photoFiles", files.slice(1, 4).map(({ name, mimeType, buffer }) => ({ name: `again-${name}`, mimeType, buffer })));
   await expect(page.locator("#importProblems summary")).toHaveText("3 files left out");
+  await expect(page.locator("#importProblems")).not.toContainText("missing picture");
+
+  // A picture that never arrived is stored when the same photograph is chosen again.
+  const lost = saved.find((photo) => photo.original.fileName === files[1].name);
+  const lostPath = `collector-photos/${OWNER}/${lost.id}/web.jpg`;
+  await admin.deleteFile(lostPath);
+  expect(await admin.file(lostPath)).toBeNull();
+  await page.reload();
+  await expect(page.locator("#collectorStatus")).toHaveText("");
+  await page.setInputFiles("#photoFiles", [{ name: files[1].name, mimeType: files[1].mimeType, buffer: files[1].buffer }]);
+  await expect(page.locator("#importProblems")).toContainText("Its missing picture has now been stored");
+  expect((await admin.file(lostPath)).subarray(0, 2).toString("hex")).toBe("ffd8");
+  expect((await admin.list(PHOTOS)).find((photo) => photo.id === lost.id)).toEqual(lost);
   await page.context().close();
 });
 

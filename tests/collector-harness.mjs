@@ -117,6 +117,10 @@ const admin = {
   async file(path) {
     const response = await fetch(`http://${STORAGE}/v0/b/${PROJECT}.appspot.com/o/${encodeURIComponent(path)}?alt=media`, { headers: OWNER_HEADERS });
     return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
+  },
+  async deleteFile(path) {
+    const response = await fetch(`http://${STORAGE}/v0/b/${PROJECT}.appspot.com/o/${encodeURIComponent(path)}`, { method: "DELETE", headers: OWNER_HEADERS });
+    if (!response.ok) throw new Error(await response.text());
   }
 };
 

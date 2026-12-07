@@ -19,6 +19,7 @@ import {
 import {
   deleteObject,
   getBlob,
+  getMetadata,
   getStorage,
   ref as storageRef,
   uploadBytes
@@ -132,6 +133,20 @@ async function uploadPhotoImages(uid, photoId, images) {
   }
 }
 
+/** Stores the copies of a saved photograph that are missing because an upload failed. Returns how many. */
+async function restorePhotoImages(uid, photoId, images) {
+  const missing = {};
+  for (const [name, blob] of Object.entries(images)) {
+    if (!blob) continue;
+    await getMetadata(imageRef(uid, photoId, name)).catch((error) => {
+      if (error?.code !== "storage/object-not-found") throw error;
+      missing[name] = blob;
+    });
+  }
+  await uploadPhotoImages(uid, photoId, missing);
+  return Object.keys(missing).length;
+}
+
 async function updatePhoto(uid, photoId, changes) {
   await updateDoc(photoRef(uid, photoId), { ...changes, updatedAt: serverTimestamp() });
 }
@@ -192,6 +207,7 @@ export {
   loadRecord,
   loadRecords,
   removePhoto,
+  restorePhotoImages,
   savePhoto,
   updatePhoto,
   updateRecord,
