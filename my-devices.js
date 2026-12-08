@@ -1,6 +1,6 @@
 // Pairing and managing Heritage Collector devices.
 
-import { NO_ACCESS, callService, hasAccess, loadDevices, watchUser } from "./collector-data.js";
+import { callService, hasAccess, loadDevices, watchUser } from "./collector-data.js";
 import { button, el, facts, formatTime, plural } from "./collector-ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -137,7 +137,8 @@ watchUser((current) => {
         return;
       }
       $("pairCard").hidden = true;
-      setStatus("devicesStatus", NO_ACCESS, "error");
+      $("devicesCard").hidden = true;
+      $("devicesRestricted").hidden = false;
     });
   }
 });
