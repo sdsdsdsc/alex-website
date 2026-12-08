@@ -283,6 +283,7 @@ test("photographs from several cameras are matched, confirmed and saved", async 
   expect(uploads).toEqual([]);
   await page.click("#saveMatches");
   await expect(page.locator("#collectorStatus")).toContainText("saved privately", { timeout: 90000 });
+  await expect(page.locator("#importStatus")).toBeEmpty();
 
   const saved = await admin.list(PHOTOS);
   const truth = new Map(accepted.map((file) => [file.name, file.truth === null ? null : RECORDS[file.truth].id]));
@@ -388,7 +389,7 @@ test("a wrong link is corrected, unmatched photographs stay available, and histo
   expect(photo.history.map((step) => step.action)).toEqual(["added", "moved", "unassigned", "assigned"]);
   page.on("dialog", (question) => question.accept());
   await dialog.getByRole("button", { name: "Remove photograph" }).click();
-  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeHidden({ timeout: 15000 });   // two files and one document are removed first
   expect(Object.keys(await admin.get(`${PHOTOS}/${photo.id}`)).sort()).toEqual(["state", "updatedAt"]);
   expect(await admin.file(`collector-photos/${OWNER}/${photo.id}/web.jpg`)).toBeNull();
   await page.context().close();
@@ -399,6 +400,8 @@ test("Nominate this place prepares the existing form, and one record is nominate
   await expect(page.locator("#recordDetails .collector-thumb")).toHaveCount(5);
   await page.waitForTimeout(800);
   await shoot(page, "05-record", { fullPage: true });
+  // The map must wait for slow styles, or its marker has no picture.
+  await page.route("**/leaflet.css", async (route) => { await new Promise((done) => { setTimeout(done, 1500); }); await route.fallback(); });
   await page.getByRole("link", { name: "Nominate this place" }).click();
   const source = page.locator("#nominationCollector");
   await expect(source).toContainText(`${PRIVATE_NAME} (${ID(0)})`);
@@ -414,6 +417,7 @@ test("Nominate this place prepares the existing form, and one record is nominate
   await page.locator("#nominationLng").fill("113.851");
   await expect(source).toContainText(/The proposed location is \d+ m from where you saved the point/);
   await expect(source.locator(".leaflet-marker-icon")).toBeVisible();
+  await expect(source.locator(".leaflet-marker-icon")).toHaveAttribute("src", /\/images\/marker-icon/);
   await page.waitForTimeout(500);
   await shoot(page, "06-nomination", { fullPage: true });
   await page.fill("#nominationTitle", "Test Old Gate");

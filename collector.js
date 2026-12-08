@@ -583,6 +583,7 @@ async function saveMatches() {
   $("saveStatus").textContent = failures.length
     ? `${queue.length - failures.length} saved, ${failures.length} not saved. ${firstError} Press Save to try again.`
     : `${plural(queue.length, "photograph")} saved privately.${duplicates ? ` ${duplicates} had already been saved in another window; reload to see where.` : ""}`;
+  $("importStatus").textContent = "";   // it still said that nothing has been uploaded
   setStatus($("saveStatus").textContent, failures.length ? "error" : "success");
   rematch();
   renderAll();

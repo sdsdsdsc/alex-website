@@ -17,15 +17,19 @@ const LEAFLET = {
 };
 
 function addStyles(href, integrity) {
-  document.head.append(el("link", { rel: "stylesheet", href, integrity, crossorigin: integrity ? "anonymous" : null }));
+  return new Promise((resolve) => {
+    document.head.append(el("link", {
+      rel: "stylesheet", href, integrity, crossorigin: integrity ? "anonymous" : null, onload: resolve, onerror: resolve
+    }));
+  });
 }
 
+/** Waits for the styles too: Leaflet finds its marker pictures through them when the first marker is drawn. */
 function loadLeaflet() {
-  addStyles(...LEAFLET.css);
-  return new Promise((resolve) => {
-    const [src, integrity] = LEAFLET.js;
+  const [src, integrity] = LEAFLET.js;
+  return Promise.all([addStyles(...LEAFLET.css), new Promise((resolve) => {
     document.head.append(el("script", { src, integrity, crossorigin: "anonymous", onload: resolve, onerror: resolve }));
-  });
+  })]);
 }
 
 const nominationLink = (nomination, label) => el("a", { href: `my-nominations.html#nomination-${nomination.id}` }, label);
