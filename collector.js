@@ -621,14 +621,16 @@ function renderAll() {
 }
 
 async function loadWorkspace(user) {
+  // The account is checked first, so a refused one never sees the workspace appear and vanish.
+  $("collectorChecking").hidden = false;
+  const open = await data.hasAccess(user.uid);
+  if (state.user !== user) return;
+  $("collectorChecking").hidden = true;
+  $("collectorSignedIn").hidden = !open;
+  $("collectorRestricted").hidden = open;
+  $("collectorRestrictedAccount").textContent = user.email || "another account";
+  if (!open) return;
   setStatus("Loading your records...");
-  if (!await data.hasAccess(user.uid)) {
-    if (state.user === user) {
-      $("collectorSignedIn").hidden = true;
-      $("collectorRestricted").hidden = false;
-    }
-    return;
-  }
   await attempt(async () => {
     const { uid } = user;
     const [records, devices, photos, nominations, account] = await Promise.all([
@@ -682,7 +684,6 @@ function start() {
       return;
     }
     $("collectorSignedOut").hidden = Boolean(user);
-    $("collectorSignedIn").hidden = !user;
     if (user && changed) {
       state.user = user;
       loadWorkspace(user);
