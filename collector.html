@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="collector.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous" referrerpolicy="strict-origin-when-cross-origin" defer></script>
   <script type="module" src="public-nav.js"></script>
-  <script type="module" src="collector.js?v=2026-12-06-hpr-06f"></script>
+  <script type="module" src="collector.js?v=2026-12-08-hpr-06g"></script>
 </head>
 <body>
   <a class="skip-link" href="#collectorMain">Skip to my Collector</a>
@@ -32,6 +32,13 @@
       <h3>Sign in required</h3>
       <p>Please sign in to see your Collector records.</p>
       <div class="admin-actions"><a href="public-auth.html?next=collector.html">Sign in to continue</a></div>
+    </section>
+
+    <section class="admin-card collector-wide" id="collectorRestricted" role="status" hidden>
+      <h3>Access restricted</h3>
+      <p>This account cannot use the Collector. It is private and open only to approved accounts.</p>
+      <p>You can still use the rest of the website, including nominating a place.</p>
+      <div class="admin-actions"><a href="nominate-place.html">Nominate a place</a></div>
     </section>
 
     <div id="collectorSignedIn" class="collector-wide" hidden>

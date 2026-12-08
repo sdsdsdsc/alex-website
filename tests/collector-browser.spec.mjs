@@ -165,7 +165,7 @@ test("the owner browses, searches and annotates records on a private map", async
   await expect(page.locator("#collectorStatus")).toContainText("Name and note saved");
   await expect(page.locator("#recordList .collector-item .collector-name")).toHaveText("<i class=injected>North</i> gate");
   await page.locator("#recordMap path.leaflet-interactive").dispatchEvent("mouseover");
-  await expect(page.locator("#recordMap .leaflet-tooltip")).toHaveText(`<i class=injected>North</i> gate (${ID(3)})`);
+  await expect(page.locator("#recordMap .leaflet-tooltip").last()).toHaveText(`<i class=injected>North</i> gate (${ID(3)})`);
   await expect(page.locator(".injected")).toHaveCount(0);
   await page.fill('#recordFilters [name="text"]', "north</i>");
   await expect(page.locator("#recordList .collector-item")).toHaveCount(1);
@@ -200,12 +200,15 @@ test("another user and the administrator see none of it", async ({ browser }) =>
     for (const path of ["collector.html", `collector.html#records/${RECORDS[3].id}`]) {
       await page.goto("about:blank");
       await page.goto(`${site.origin}/${path}`);
-      await expect(page.locator("#collectorStatus")).toHaveText("The Collector is not open to this account yet.");
+      await expect(page.locator("#collectorRestricted")).toBeVisible();
+      await expect(page.locator("#collectorRestricted")).toContainText("This account cannot use the Collector.");
       await expect(page.locator("#collectorSignedIn")).toBeHidden();
+      await expect(page.locator("#collectorSignedOut")).toBeHidden();
     }
     await page.goto(`${site.origin}/my-devices.html`);
-    await expect(page.locator("#devicesStatus")).toHaveText("The Collector is not open to this account yet.");
-    await expect(page.locator("#pairCard")).toBeHidden();
+    await expect(page.locator("#devicesRestricted")).toBeVisible();
+    await expect(page.locator("#devicesRestricted")).toContainText("This account cannot use the Collector.");
+    for (const id of ["#pairCard", "#devicesCard", "#devicesSignedOut"]) await expect(page.locator(id)).toBeHidden();
     await page.goto(`${site.origin}/nominate-place.html?collectorRecord=${RECORDS[3].id}`);
     await expect(page.locator("#nominationCollector")).toContainText("Collector record not found");
     await expect(page.locator("#nominationForm")).toBeHidden();
@@ -289,7 +292,7 @@ test("photographs from several cameras are matched, confirmed and saved", async 
   // The same files again under new names: every one is recognised.
   await page.reload();
   await expect(page.locator("#tab-match")).toBeVisible();
-  await expect(page.locator("#collectorStatus")).toHaveText("");
+  await expect(page.locator("#panel-match")).toBeVisible();
   await page.setInputFiles("#photoFiles", files.slice(1, 4).map(({ name, mimeType, buffer }) => ({ name: `again-${name}`, mimeType, buffer })));
   await expect(page.locator("#importProblems summary")).toHaveText("3 files left out");
   await expect(page.locator("#importProblems")).not.toContainText("missing picture");
@@ -300,7 +303,7 @@ test("photographs from several cameras are matched, confirmed and saved", async 
   await admin.deleteFile(lostPath);
   expect(await admin.file(lostPath)).toBeNull();
   await page.reload();
-  await expect(page.locator("#collectorStatus")).toHaveText("");
+  await expect(page.locator("#panel-match")).toBeVisible();
   await page.setInputFiles("#photoFiles", [{ name: files[1].name, mimeType: files[1].mimeType, buffer: files[1].buffer }]);
   await expect(page.locator("#importProblems")).toContainText("Its missing picture has now been stored");
   expect((await admin.file(lostPath)).subarray(0, 2).toString("hex")).toBe("ffd8");
@@ -546,6 +549,37 @@ test("the pages fit a phone", async ({ browser }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), path).toBeLessThanOrEqual(0);
     await shoot(page, `10-phone-${name}`, { fullPage: true });
   }
+  await page.context().close();
+});
+
+test("no window width makes the pages scroll sideways", async ({ browser }) => {
+  const page = await openAs(browser, OWNER, "collector.html");
+  const measure = async (name) => {
+    const wide = [];
+    for (const width of [320, 390, 600, 768, 859, 861, 874, 900, 960, 1024, 1100, 1180, 1280, 1600]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(120);
+      const extra = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (extra > 0) wide.push(`${name} at ${width}: ${extra}`);
+    }
+    return wide;
+  };
+  const wide = await measure("overview");
+  for (const tab of ["records", "unlinked", "match"]) {
+    await page.click(`#tab-${tab}`);
+    if (tab === "match") {
+      const picture = await drawPhotograph(page, { seed: 90, label: "Width test" });
+      const taken = new Date(RECORDS[4].time + 8 * 60 * MINUTE + 50000).toISOString().slice(0, 19);
+      const name = `${"A_very_long_photograph_name_".repeat(3)}.JPG`;
+      await page.setInputFiles("#photoFiles", [{ name, mimeType: "image/jpeg", buffer: addExif(picture, { make: "SONY", model: "ILCE-6400", local: taken }) }]);
+      await expect(page.locator(".collector-card")).toBeVisible();
+    }
+    wide.push(...await measure(tab));
+  }
+  await page.goto(`${site.origin}/my-devices.html`);
+  await expect(page.locator("#deviceList .collector-device")).toBeVisible();
+  wide.push(...await measure("devices"));
+  expect(wide).toEqual([]);
   await page.context().close();
 });
 

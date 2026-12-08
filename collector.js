@@ -625,7 +625,7 @@ async function loadWorkspace(user) {
   if (!await data.hasAccess(user.uid)) {
     if (state.user === user) {
       $("collectorSignedIn").hidden = true;
-      setStatus(data.NO_ACCESS, "error");
+      $("collectorRestricted").hidden = false;
     }
     return;
   }
