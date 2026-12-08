@@ -127,18 +127,16 @@ watchUser((current) => {
     return;
   }
   $("devicesSignedOut").hidden = Boolean(current);
-  $("pairCard").hidden = !current;
-  $("devicesCard").hidden = !current;
   if (current && !user) {
     user = current;
+    $("devicesChecking").hidden = false;
     hasAccess(user.uid).then((open) => {
-      if (open) {
-        refresh();
-        return;
-      }
-      $("pairCard").hidden = true;
-      $("devicesCard").hidden = true;
-      $("devicesRestricted").hidden = false;
+      $("devicesChecking").hidden = true;
+      $("pairCard").hidden = !open;
+      $("devicesCard").hidden = !open;
+      $("devicesRestricted").hidden = open;
+      $("devicesRestrictedAccount").textContent = user.email || "another account";
+      if (open) refresh();
     });
   }
 });

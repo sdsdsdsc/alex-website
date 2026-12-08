@@ -216,6 +216,26 @@ test("another user and the administrator see none of it", async ({ browser }) =>
   }
 });
 
+test("a refused account never sees the workspace or the code box, not even briefly", async ({ browser }) => {
+  for (const [path, secret, card] of [["collector.html", "#collectorSignedIn", "#collectorRestricted"], ["my-devices.html", "#pairCard", "#devicesRestricted"]]) {
+    const page = await openAs(browser, OTHER, "nominate-place.html");
+    await page.addInitScript((selector) => {
+      window.seen = false;
+      const look = () => {
+        if (document.querySelector(selector)?.checkVisibility()) window.seen = true;
+        requestAnimationFrame(look);
+      };
+      look();
+    }, secret);
+    await page.goto(`${site.origin}/${path}`);
+    await expect(page.locator(card)).toBeVisible();
+    await expect(page.locator(`${card}Account`)).not.toBeEmpty();
+    await expect(page.locator(card).getByRole("link", { name: "Use another account" })).toBeVisible();
+    expect(await page.evaluate(() => window.seen)).toBe(false);
+    await page.context().close();
+  }
+});
+
 test("a file name with HTML in it stays text on the map", async ({ browser }) => {
   const page = await openAs(browser, OWNER, "collector.html#match");
   await page.click("#tab-match");

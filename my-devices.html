@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="collector.css">
   <script type="module" src="public-nav.js"></script>
-  <script type="module" src="my-devices.js?v=2026-12-08-hpr-06g"></script>
+  <script type="module" src="my-devices.js?v=2026-12-08-hpr-06g2"></script>
 </head>
 <body>
   <a class="skip-link" href="#devicesMain">Skip to my devices</a>
@@ -45,11 +45,12 @@
           <p>Please sign in to pair or manage a Collector.</p>
           <div class="admin-actions"><a href="public-auth.html?next=my-devices.html">Sign in to continue</a></div>
         </section>
+        <p id="devicesChecking" class="admin-status" role="status" hidden>Checking your account...</p>
         <section class="admin-card" id="devicesRestricted" role="status" hidden>
           <h3>Access restricted</h3>
-          <p>This account cannot use the Collector. It is private and open only to approved accounts.</p>
+          <p>You are signed in as <strong id="devicesRestrictedAccount"></strong>. This account cannot use the Collector. It is private and open only to approved accounts.</p>
           <p>You can still use the rest of the website, including nominating a place.</p>
-          <div class="admin-actions"><a href="nominate-place.html">Nominate a place</a></div>
+          <div class="admin-actions"><a href="public-auth.html?next=my-devices.html">Use another account</a><a href="nominate-place.html">Nominate a place</a></div>
         </section>
         <section class="admin-card" id="pairCard" aria-labelledby="pairTitle" hidden>
           <h3 id="pairTitle">Pair a Collector</h3>
