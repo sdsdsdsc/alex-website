@@ -17,7 +17,8 @@ import { parseShortRecordId } from "./heritage-engine/collector-records.js";
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
 const THUMB = { edge: 360, limit: 150 * 1024, quality: 0.78 };
 const WEB = { edge: 2048, limit: 2 * 1024 * 1024, quality: 0.84 };
-const CODE_EDGE = 1400;
+// The reader can miss a sharp code at one size and find it at another, so several are tried.
+const CODE_EDGES = [1400, 1000, 600];
 
 const toHex = (buffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
@@ -79,9 +80,14 @@ async function encodeJpeg(opened, { edge, limit, quality }) {
 
 /** Looks for the QR code of a Collector's record ID screen. */
 function findRecordCode(opened) {
-  const canvas = drawImage(opened, CODE_EDGE);
-  const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
-  return parseShortRecordId(globalThis.jsQR(pixels.data, pixels.width, pixels.height)?.data);
+  let canvas = null;
+  for (const edge of CODE_EDGES) {
+    canvas = drawImage(canvas ? { image: canvas, turn: 0 } : opened, edge);
+    const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    const found = parseShortRecordId(globalThis.jsQR(pixels.data, pixels.width, pixels.height)?.data);
+    if (found) return found;
+  }
+  return "";
 }
 
 /** The iOS app's JSON files, by the photograph they describe. */
