@@ -20,6 +20,7 @@ import {
   writeSharedDiscoveryState,
   sortPlaces
 } from "./heritage-engine/search.js";
+import { getPlaceImage } from "./heritage-engine/place-photos.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDr8hSSoad4Ut1v5J1r2f0eSau0msrB6V4",
@@ -196,13 +197,14 @@ function makeResultCard(place) {
   const card = document.createElement("article");
   card.className = "community-result-card";
 
-  const imageUrl = toSafeUrl(place.imageUrl);
+  const picture = getPlaceImage(place, toSafeUrl);
   const media = document.createElement("div");
   media.className = "community-result-card__media";
-  if (imageUrl) {
+  if (picture) {
     const image = document.createElement("img");
-    image.src = imageUrl;
-    image.alt = cleanText(place.title) || "Community place image";
+    image.src = picture.url;
+    image.loading = "lazy";
+    image.alt = picture.caption || cleanText(place.title) || "Community place image";
     media.appendChild(image);
   } else {
     media.appendChild(makePlaceholder());

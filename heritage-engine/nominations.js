@@ -16,6 +16,15 @@ const EVIDENCE_RIGHTS_STATUSES = Object.freeze([
   "unknown-needs-review"
 ]);
 const NOMINATION_PRIVATE_EVIDENCE_VISIBILITY = "nomination-private";
+// Rights that allow a sanitized copy of an uploaded photograph to appear on the public place page,
+// once the contributor has also ticked the (initially unticked) publication box.
+const PUBLISHABLE_EVIDENCE_RIGHTS_STATUSES = Object.freeze([
+  "own-work",
+  "permission-granted",
+  "public-domain-or-open-license"
+]);
+const PHOTO_CREDIT_MAX_LENGTH = 100;
+const PHOTO_PUBLICATION_FIELDS = Object.freeze(["photoPublication", "photoCredit", "photoPublicationUpdatedAt"]);
 const NOMINATION_EVIDENCE_STORAGE_ROOT = "nomination-evidence";
 const NOMINATION_EVIDENCE_ALLOWED_CONTENT_TYPES = Object.freeze([
   "image/jpeg",
@@ -61,6 +70,7 @@ const PUBLIC_NOMINATION_FIELDS = Object.freeze([
   "evidenceVisibility",
   ...UPLOADED_EVIDENCE_FIELDS,
   ...COLLECTOR_NOMINATION_FIELDS,
+  ...PHOTO_PUBLICATION_FIELDS,
   "nominatorDisplayName",
   "nominatorEmail",
   "organisationName",
@@ -229,6 +239,22 @@ function validateNominationEvidenceFields(values = {}) {
   return errors;
 }
 
+function validatePhotoPublicationChoice(values = {}) {
+  if (values.photoPublicationAllowed !== true) return [];
+  const errors = [];
+  if (!hasUploadedEvidenceMetadata(values)) {
+    errors.push("Upload a photograph before allowing it to be published.");
+  }
+  if (!PUBLISHABLE_EVIDENCE_RIGHTS_STATUSES.includes(cleanText(values.evidenceRightsStatus))) {
+    errors.push("Photographs can be published only if you took them, have permission, or they are openly licensed.");
+  }
+  const credit = cleanText(values.photoCredit);
+  if (credit.length > PHOTO_CREDIT_MAX_LENGTH || /[<>]/.test(credit)) {
+    errors.push(`The photo credit must be at most ${PHOTO_CREDIT_MAX_LENGTH} characters, without < or >.`);
+  }
+  return errors;
+}
+
 function hasUploadedEvidenceMetadata(values = {}) {
   return UPLOADED_EVIDENCE_FIELDS.some((field) => {
     if (field === "evidenceFileSize" || field === "evidenceUploadedAt") {
@@ -317,6 +343,7 @@ function getNominationValidationErrors(values = {}, options = {}) {
     ...validateNominationRequiredFields(values),
     ...validateNominationEvidenceFields(values),
     ...validateUploadedEvidenceMetadata(values, options.ownershipMetadata),
+    ...validatePhotoPublicationChoice(values),
     ...validateNominationAgreements(values),
     ...validateSubmissionRole(values.submittedOnBehalfOf)
   ];
@@ -469,6 +496,14 @@ function buildSubmittedNominationPayload(values = {}, timestamps = {}) {
     }
     payload.evidencePermissionConfirmed = true;
     payload.evidenceVisibility = NOMINATION_PRIVATE_EVIDENCE_VISIBILITY;
+    // The choice is recorded either way, so it is clear the contributor was asked.
+    if (timestamps.photoPublicationUpdatedAt) {
+      const allowed = cleanValues.photoPublicationAllowed === true;
+      payload.photoPublication = allowed ? "allowed" : "not-allowed";
+      const credit = cleanText(cleanValues.photoCredit).slice(0, PHOTO_CREDIT_MAX_LENGTH);
+      if (allowed && credit) payload.photoCredit = credit;
+      payload.photoPublicationUpdatedAt = timestamps.photoPublicationUpdatedAt;
+    }
   }
   addOptionalText(payload, "nominatorDisplayName", textValues.nominatorDisplayName);
   addOptionalText(payload, "organisationName", textValues.organisationName);

@@ -81,6 +81,25 @@ async function hasAccess(uid) {
   return getDoc(doc(db, "collectorAccounts", uid)).then(() => true, (error) => error?.code !== "permission-denied");
 }
 
+/** "active", "suspended" or "none". An entry without a status predates suspension and is active. */
+async function loadAccessStatus(uid) {
+  const snapshot = await getDoc(doc(db, "collectorAccess", uid));
+  return snapshot.exists() ? snapshot.data().status || "active" : "none";
+}
+
+/** This account's own request to use a Collector, or null. */
+async function loadAccessRequest(uid) {
+  const snapshot = await getDoc(doc(db, "collectorAccessRequests", uid));
+  return snapshot.exists() ? snapshot.data() : null;
+}
+
+async function requestAccess(user, note) {
+  const clean = String(note || "").trim().slice(0, 300);
+  await setDoc(doc(db, "collectorAccessRequests", user.uid), {
+    email: user.email, state: "waiting", requestedAt: serverTimestamp(), ...(clean && { note: clean })
+  });
+}
+
 /** Photo space for this account, or null before the first Collector is paired. */
 async function loadAccount(uid) {
   const snapshot = await getDoc(doc(db, "collectorAccounts", uid));
@@ -192,9 +211,15 @@ async function callService(path, body) {
 }
 
 export {
+  auth,
+  db,
+  storage,
+  requestAccess,
   COLLECTOR_SERVICE_URL,
   callService,
   hasAccess,
+  loadAccessRequest,
+  loadAccessStatus,
   loadAccount,
   loadDevices,
   loadNominations,

@@ -621,16 +621,50 @@ function renderAll() {
   if (state.tab === "unlinked") renderUnlinked();
 }
 
+// An account without access may ask for it once; the administrator decides in the dashboard.
+async function showAccessRequest(user) {
+  const form = $("collectorRequestForm");
+  const stateLine = $("collectorRequestState");
+  const request = await data.loadAccessRequest(user.uid).catch(() => null);
+  if (state.user !== user) return;
+  const messages = {
+    waiting: "Your request is waiting for the administrator.",
+    declined: "Your request was not approved. You can still nominate places without a Collector.",
+    approved: "Your request was approved. Reload this page."
+  };
+  form.hidden = Boolean(request) || !user.email;
+  stateLine.textContent = request ? messages[request.state] || "" : "";
+  if (form.dataset.ready) return;
+  form.dataset.ready = "1";
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      await data.requestAccess(state.user, $("collectorRequestNote").value);
+      form.hidden = true;
+      stateLine.textContent = messages.waiting;
+    } catch {
+      stateLine.textContent = "The request could not be sent. Please try again later.";
+      button.disabled = false;
+    }
+  });
+}
+
 async function loadWorkspace(user) {
   // The account is checked first, so a refused one never sees the workspace appear and vanish.
   $("collectorChecking").hidden = false;
-  const open = await data.hasAccess(user.uid);
+  const [open, status] = await Promise.all([data.hasAccess(user.uid), data.loadAccessStatus(user.uid).catch(() => "none")]);
   if (state.user !== user) return;
   $("collectorChecking").hidden = true;
   $("collectorSignedIn").hidden = !open;
   $("collectorRestricted").hidden = open;
+  $("collectorSuspended").hidden = !(open && status === "suspended");
   $("collectorRestrictedAccount").textContent = user.email || "another account";
-  if (!open) return;
+  if (!open) {
+    await showAccessRequest(user);
+    return;
+  }
   setStatus("Loading your records...");
   await attempt(async () => {
     const { uid } = user;

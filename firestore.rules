@@ -122,17 +122,47 @@ service cloud.firestore {
         && request.auth.token.get('collectorService', false) == true;
     }
 
-    // The Collector is open only to accounts with a collectorAccess/{uid} document. No rule
-    // allows writing one, so only the project owner can add or remove it, in the Firebase
-    // console. Removing it closes the Collector for that account at once.
+    // The Collector is open only to accounts with an active collectorAccess/{uid} document.
+    // Only the Collector service writes it, after the administrator approves, suspends or
+    // restores an account. A document without a status is active (written before HPR #06H).
+    // A suspended account keeps reading its own points, notes and photographs, but cannot
+    // pair, upload or change anything.
+    function collectorAccessStatus(uid) {
+      return exists(/databases/$(database)/documents/collectorAccess/$(uid))
+        ? get(/databases/$(database)/documents/collectorAccess/$(uid)).data.get('status', 'active')
+        : 'none';
+    }
+
     function hasCollectorAccess(uid) {
-      return exists(/databases/$(database)/documents/collectorAccess/$(uid));
+      return collectorAccessStatus(uid) == 'active';
+    }
+
+    function canSeeCollectorData(uid) {
+      return collectorAccessStatus(uid) in ['active', 'suspended'];
     }
 
     function isDeviceDataOwner() {
       return request.auth != null
         && resource.data.ownerUid == request.auth.uid
         && hasCollectorAccess(request.auth.uid);
+    }
+
+    function isDeviceDataReader() {
+      return request.auth != null
+        && resource.data.ownerUid == request.auth.uid
+        && canSeeCollectorData(request.auth.uid);
+    }
+
+    // The service behind place photographs signs in with its own claim, like the Collector
+    // service. It reads only the nominations and files the administrator names, and writes
+    // only public photograph copies, their private source entries and the activity history.
+    function isPlacesService() {
+      return request.auth != null
+        && request.auth.token.get('placesService', false) == true;
+    }
+
+    function isAnyService() {
+      return isCollectorService() || isPlacesService();
     }
 
     function isUuid(value) {
@@ -237,7 +267,10 @@ service cloud.firestore {
           'nominationStatus',
           'createdAt',
           'updatedAt',
-          'submittedAt'
+          'submittedAt',
+          'photoPublication',
+          'photoCredit',
+          'photoPublicationUpdatedAt'
         ])
         && request.resource.data.keys().hasAll([
           'title',
@@ -262,7 +295,7 @@ service cloud.firestore {
     function isValidNominationCreate(nominationId) {
       return hasValidNominationFields()
         && request.auth != null
-        && !isCollectorService()
+        && !isAnyService()
         && isTrimmedString(request.resource.data.title, 160)
         && isTrimmedString(request.resource.data.address, 1000)
         && isTrimmedString(request.resource.data.description, 5000)
@@ -294,7 +327,61 @@ service cloud.firestore {
         )
         && isValidUploadedEvidenceMetadata()
         && isValidCollectorSource(nominationId)
-        && isValidEvidencePhotos();
+        && isValidEvidencePhotos()
+        && isValidPhotoPublicationOnCreate();
+    }
+
+    // ---- Publishing a nomination's uploaded photographs (HPR #06H) ----
+    // The contributor decides, with an unticked box on the form or later in My nominations.
+    // Without 'allowed', the places service cannot publish any of the nomination's photographs.
+
+    function isPublishableRightsStatus(value) {
+      return value in ['own-work', 'permission-granted', 'public-domain-or-open-license'];
+    }
+
+    function isValidPhotoCredit() {
+      return request.resource.data.get('photoCredit', null) == null
+        || (
+          request.resource.data.photoCredit is string
+          && request.resource.data.photoCredit.size() <= 100
+          && !request.resource.data.photoCredit.matches('.*[<>].*')
+        );
+    }
+
+    function isValidPhotoPublicationOnCreate() {
+      return !request.resource.data.keys().hasAny(['photoPublication', 'photoCredit', 'photoPublicationUpdatedAt'])
+        || (
+          request.resource.data.photoPublication in ['allowed', 'not-allowed']
+          && isValidPhotoCredit()
+          && request.resource.data.photoPublicationUpdatedAt == request.time
+          && (
+            request.resource.data.photoPublication != 'allowed'
+            || (
+              hasUploadedEvidencePath()
+              && isPublishableRightsStatus(request.resource.data.get('evidenceRightsStatus', ''))
+            )
+          )
+        );
+    }
+
+    // The contributor may allow publication later, change the credit, or withdraw permission.
+    // Withdrawing makes the places service remove every public copy of these photographs.
+    function isValidNominationPhotoPermissionUpdate() {
+      return request.auth != null
+        && !isAnyService()
+        && resource.data.submittedByUid == request.auth.uid
+        && resource.data.get('evidenceStoragePath', null) is string
+        && resource.data.evidenceStoragePath.size() > 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'photoPublication', 'photoCredit', 'photoPublicationUpdatedAt', 'evidenceRightsStatus'
+        ])
+        && request.resource.data.photoPublication in ['allowed', 'withdrawn']
+        && request.resource.data.photoPublicationUpdatedAt == request.time
+        && isValidPhotoCredit()
+        && (
+          request.resource.data.photoPublication == 'withdrawn'
+          || isPublishableRightsStatus(request.resource.data.get('evidenceRightsStatus', ''))
+        );
     }
 
     function isValidNominationReviewStatus(value) {
@@ -636,6 +723,149 @@ service cloud.firestore {
       ]);
     }
 
+    // ---- Public place photographs (HPR #06H) ----
+
+    function PLACE_PHOTO_FIELDS() {
+      return ['coverPhoto', 'photoOrder', 'photosUpdatedAt'];
+    }
+
+    function touchesPlacePhotoFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(PLACE_PHOTO_FIELDS());
+    }
+
+    function placePhotoPath(placeId, photoId) {
+      return /databases/$(database)/documents/communityPlaces/$(placeId)/photos/$(photoId);
+    }
+
+    function isPublicPhotoUrl(placeId, photoId, url) {
+      return url is string
+        && url.matches('^https://firebasestorage[.]googleapis[.]com/v0/b/[a-z0-9.-]+/o/place-photos%2F'
+          + placeId + '%2F' + photoId + '[.]jpg[?]alt=media$');
+    }
+
+    function isValidPlacePhotoFieldsUpdate(placeId) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(PLACE_PHOTO_FIELDS())
+        && request.resource.data.photoOrder is list
+        && request.resource.data.photoOrder.size() <= 12
+        && request.resource.data.photosUpdatedAt == request.time
+        && (
+          request.resource.data.get('coverPhoto', null) == null
+          || (
+            request.resource.data.coverPhoto is map
+            && request.resource.data.coverPhoto.keys().hasOnly(['id', 'url', 'width', 'height', 'caption', 'credit', 'rightsStatus'])
+            && request.resource.data.coverPhoto.id in request.resource.data.photoOrder
+            && existsAfter(placePhotoPath(placeId, request.resource.data.coverPhoto.id))
+            && request.resource.data.coverPhoto.url == getAfter(placePhotoPath(placeId, request.resource.data.coverPhoto.id)).data.url
+          )
+        );
+    }
+
+    function placePhotoSource(photoId) {
+      return getAfter(/databases/$(database)/documents/placePhotoSources/$(photoId)).data;
+    }
+
+    // The contributor's permission is read again at the moment of publication.
+    function allowsPublication(source) {
+      return source.kind == 'admin-upload'
+        || get(/databases/$(database)/documents/placeNominations/$(source.nominationId)).data.get('photoPublication', '') == 'allowed';
+    }
+
+    function isValidNewPlacePhoto(placeId, photoId) {
+      return isUuid(photoId)
+        && request.resource.data.keys().hasOnly(['url', 'width', 'height', 'caption', 'credit', 'rightsStatus', 'publishedAt'])
+        && isPublicPhotoUrl(placeId, photoId, request.resource.data.url)
+        && request.resource.data.width is int && request.resource.data.width > 0 && request.resource.data.width <= 1600
+        && request.resource.data.height is int && request.resource.data.height > 0 && request.resource.data.height <= 1600
+        && request.resource.data.caption is string && request.resource.data.caption.size() <= 300
+        && request.resource.data.credit is string && request.resource.data.credit.size() > 0
+        && request.resource.data.credit.size() <= 100
+        && isPublishableRightsStatus(request.resource.data.rightsStatus)
+        && request.resource.data.publishedAt == request.time
+        && placePhotoSource(photoId).placeId == placeId
+        && placePhotoSource(photoId).state == 'published'
+        && allowsPublication(placePhotoSource(photoId));
+    }
+
+    function isValidNewPlacePhotoSource(photoId) {
+      return isUuid(photoId)
+        && request.resource.data.keys().hasOnly([
+          'placeId', 'kind', 'nominationId', 'sourcePath', 'sourceKey', 'state', 'cover', 'caption', 'credit',
+          'rightsStatus', 'actorUid', 'createdAt'
+        ])
+        && request.resource.data.state == 'uploading'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.sourceKey == hashing.sha256(
+          request.resource.data.placeId + '|' + request.resource.data.sourcePath).toHexString().lower()
+        && getAfter(/databases/$(database)/documents/placePhotoKeys/$(request.resource.data.sourceKey)).data.photoId == photoId
+        && exists(/databases/$(database)/documents/communityPlaces/$(request.resource.data.placeId))
+        && (
+          (
+            request.resource.data.kind == 'nomination'
+            && isValidNominationPhotoSource(
+              get(/databases/$(database)/documents/placeNominations/$(request.resource.data.nominationId)).data)
+          )
+          || (
+            request.resource.data.kind == 'admin-upload'
+            && request.resource.data.nominationId == null
+            && request.resource.data.sourcePath.matches('^place-photo-uploads/' + request.resource.data.actorUid + '/[A-Za-z0-9-]{1,64}$')
+            && isPublishableRightsStatus(request.resource.data.rightsStatus)
+          )
+        );
+    }
+
+    function isValidNominationPhotoSource(nomination) {
+      return nomination.get('photoPublication', '') == 'allowed'
+        && nomination.get('promotedPlaceId', '') == request.resource.data.placeId
+        && nomination.nominationStatus == 'promoted'
+        && (
+          request.resource.data.sourcePath == nomination.get('evidenceStoragePath', '')
+          || request.resource.data.sourcePath in nomination.get('evidencePhotos', [])
+        )
+        && request.resource.data.rightsStatus == nomination.evidenceRightsStatus;
+    }
+
+    function isValidPlacePhotoSourceUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'state', 'publishedAt', 'removedAt', 'removedReason', 'fileDeleted'
+        ])
+        && (
+          (resource.data.state == 'uploading' && request.resource.data.state in ['published', 'withdrawn', 'removed'])
+          || (resource.data.state == 'published' && request.resource.data.state in ['published', 'withdrawn', 'removed'])
+          || (resource.data.state in ['withdrawn', 'removed'] && request.resource.data.state == resource.data.state)
+        );
+    }
+
+    function isValidAdminActivity() {
+      return request.resource.data.keys().hasOnly(['at', 'actorUid', 'action', 'target', 'summary'])
+        && request.resource.data.at == request.time
+        && request.resource.data.actorUid is string && request.resource.data.actorUid.size() <= 128
+        && (isAnyService() || request.resource.data.actorUid == request.auth.uid)
+        && request.resource.data.action is string && request.resource.data.action.matches('^[a-z-]{3,40}[.][a-z-]{3,40}$')
+        && request.resource.data.target is string && request.resource.data.target.size() <= 200
+        && request.resource.data.summary is string && request.resource.data.summary.size() <= 500;
+    }
+
+    function isValidCollectorAccess() {
+      return request.resource.data.keys().hasOnly(['status', 'email', 'approvedAt', 'updatedAt', 'note'])
+        && request.resource.data.status in ['active', 'suspended']
+        && request.resource.data.updatedAt == request.time
+        && isOptionalString('email', 254)
+        && isOptionalString('note', 300);
+    }
+
+    function isValidCollectorAccessRequest(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && !isAnyService()
+        && request.auth.token.get('email', '') != ''
+        && request.resource.data.keys().hasOnly(['email', 'note', 'state', 'requestedAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.state == 'waiting'
+        && request.resource.data.requestedAt == request.time
+        && isOptionalString('note', 300)
+        && collectorAccessStatus(uid) == 'none';
+    }
+
     // ---- Heritage Collector: private devices, records and photographs ----
 
     function isValidNewDevice() {
@@ -702,6 +932,10 @@ service cloud.firestore {
 
     function isCollectorAccountOwner(uid) {
       return request.auth != null && request.auth.uid == uid && hasCollectorAccess(uid);
+    }
+
+    function isCollectorAccountReader(uid) {
+      return request.auth != null && request.auth.uid == uid && canSeeCollectorData(uid);
     }
 
     function collectorPhotoPath(uid, photoId) {
@@ -1026,17 +1260,88 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    match /communityPlaces/{doc=**} {
+    match /communityPlaces/{placeId} {
       allow read: if true;
-      allow create: if isAdmin() && hasNoPrivateContributionImagePromotionFields();
-      allow update: if isAdmin() && (
-        isValidCommunityPlacePromotionUpdate()
-        || (
-          !touchesCommunityPlacePromotionFields()
-          && hasNoPrivateContributionImagePromotionFields()
+      allow create: if isAdmin()
+        && hasNoPrivateContributionImagePromotionFields()
+        && !request.resource.data.keys().hasAny(PLACE_PHOTO_FIELDS());
+      allow update: if (
+          isAdmin()
+          && !touchesPlacePhotoFields()
+          && (
+            isValidCommunityPlacePromotionUpdate()
+            || (
+              !touchesCommunityPlacePromotionFields()
+              && hasNoPrivateContributionImagePromotionFields()
+            )
+          )
         )
-      );
-      allow delete: if isAdmin();
+        || (isPlacesService() && isValidPlacePhotoFieldsUpdate(placeId));
+      // Remove the place's photographs first, so that no public copy is left behind.
+      allow delete: if isAdmin() && resource.data.get('photoOrder', []).size() == 0;
+
+      // Public, sanitized photograph copies. Only the places service writes them, and only
+      // while the contributor's permission stands (checked again here, not only in the service).
+      match /photos/{photoId} {
+        allow read: if true;
+        allow create: if isPlacesService() && isValidNewPlacePhoto(placeId, photoId);
+        allow update: if isPlacesService()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption', 'updatedAt'])
+          && request.resource.data.caption is string
+          && request.resource.data.caption.size() <= 300
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isPlacesService();
+      }
+    }
+
+    // Private: which nomination file or administrator upload each public copy came from.
+    // Its document ID is the public photograph's random ID, so nothing public points here.
+    match /placePhotoSources/{photoId} {
+      allow get, list: if isAdmin() || isPlacesService();
+      allow create: if isPlacesService() && isValidNewPlacePhotoSource(photoId);
+      allow update: if isPlacesService() && isValidPlacePhotoSourceUpdate();
+      allow delete: if false;
+    }
+
+    // One entry per place and source file, so the same photograph cannot be published twice.
+    // The ID is a hash of the place and the private path, and is never shown publicly.
+    match /placePhotoKeys/{key} {
+      allow get: if isAdmin() || isPlacesService();
+      allow create: if isPlacesService()
+        && request.resource.data.keys().hasOnly(['photoId'])
+        && isUuid(request.resource.data.photoId);
+      allow update: if false;
+      allow delete: if isPlacesService();
+    }
+
+    // Administrative activity: written by the services and by the administrator's own pages,
+    // read only by the administrator, never changed or deleted.
+    match /adminActivity/{entryId} {
+      allow get, list: if isAdmin();
+      allow create: if (isAnyService() || isAdmin()) && isValidAdminActivity();
+      allow update, delete: if false;
+    }
+
+    // ---- Collector accounts (HPR #06H) ----
+
+    match /collectorAccess/{uid} {
+      allow get: if isCollectorService() || isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isCollectorService();
+      allow create, update: if isCollectorService() && isValidCollectorAccess();
+      allow delete: if false;
+    }
+
+    // A signed-in person asks to use a Collector. The administrator decides in the dashboard.
+    match /collectorAccessRequests/{uid} {
+      allow get: if isCollectorService() || isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isCollectorService();
+      allow create: if isValidCollectorAccessRequest(uid);
+      allow update: if isCollectorService()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'decidedAt'])
+        && resource.data.state == 'waiting'
+        && request.resource.data.state in ['approved', 'declined']
+        && request.resource.data.decidedAt == request.time;
+      allow delete: if request.auth != null && request.auth.uid == uid && resource.data.state != 'approved';
     }
 
     match /placeContributions/{contributionId} {
@@ -1067,17 +1372,22 @@ service cloud.firestore {
     match /placeNominations/{nominationId} {
       allow create: if isValidNominationCreate(nominationId);
       allow read: if isAdmin() || isNominationOwner();
-      allow update: if isAdmin() && (
-        isValidNominationReviewUpdate()
-        || isValidNominationPromotionUpdate()
-      );
+      // Only one named nomination at a time: the service cannot list them.
+      allow get: if isPlacesService();
+      allow update: if (
+          isAdmin() && (
+            isValidNominationReviewUpdate()
+            || isValidNominationPromotionUpdate()
+          )
+        )
+        || isValidNominationPhotoPermissionUpdate();
       allow delete: if false;
     }
 
     // Collector data is private to its owner. The administrator has no access to it.
     match /devices/{installationId} {
-      allow get: if isCollectorService() || isDeviceDataOwner();
-      allow list: if isDeviceDataOwner();
+      allow get: if isCollectorService() || isDeviceDataReader();
+      allow list: if isCollectorService() || isDeviceDataReader();
       allow create: if isCollectorService() && isUuid(installationId) && isValidNewDevice();
       allow update: if isCollectorService() && isValidDeviceServiceUpdate();
       allow delete: if false;
@@ -1100,8 +1410,8 @@ service cloud.firestore {
     }
 
     match /deviceRecords/{recordId} {
-      allow get: if isCollectorService() || isDeviceDataOwner();
-      allow list: if isDeviceDataOwner();
+      allow get: if isCollectorService() || isDeviceDataReader();
+      allow list: if isDeviceDataReader();
       allow create: if isCollectorService() && isValidNewDeviceRecord(recordId);
       allow update: if isValidDeviceRecordOwnerUpdate();
       allow delete: if false;
@@ -1110,7 +1420,7 @@ service cloud.firestore {
     // Created by the service at the first pairing: only an account with a paired
     // Collector can store Collector photographs, up to its photoLimit.
     match /collectorAccounts/{uid} {
-      allow get: if isCollectorService() || isCollectorAccountOwner(uid);
+      allow get: if isCollectorService() || isCollectorAccountReader(uid);
       allow create: if isCollectorService() && hasCollectorAccess(uid) && request.resource.data.photoCount == 0;
       allow update: if isValidCollectorPhotoCount(uid)
         || (
@@ -1119,7 +1429,7 @@ service cloud.firestore {
         );
 
       match /photos/{photoId} {
-        allow read: if isCollectorAccountOwner(uid);
+        allow read: if isCollectorAccountReader(uid);
         allow create: if isValidCollectorPhotoCreate(uid, photoId);
         allow update: if isValidCollectorPhotoEdit(uid)
           || isValidCollectorPhotoRemoval(uid)

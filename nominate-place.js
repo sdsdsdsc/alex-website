@@ -66,6 +66,7 @@ const FORM_TEXT_FIELDS = [
   "evidenceImageCaption",
   "evidenceSourceCredit",
   "evidenceRightsStatus",
+  "photoCredit",
   "nominatorDisplayName",
   "nominatorEmail",
   "organisationName",
@@ -117,6 +118,7 @@ function readNominationFormValues(formData, uploadedEvidenceMetadata = {}) {
     "projectPositionAccepted",
     "reviewAccepted",
     "evidencePermissionConfirmed",
+    "photoPublicationAllowed",
     "privacyAccepted",
     "termsAccepted"
   ].forEach((field) => {
@@ -136,6 +138,7 @@ function buildNominationPayload(formData, user, uploadedEvidenceMetadata = {}) {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     submittedAt: serverTimestamp(),
+    photoPublicationUpdatedAt: serverTimestamp(),
     ownershipMetadata: buildNominationOwnershipMetadata(user)
   });
 }

@@ -2,8 +2,11 @@ import { initializeApp, getApp, getApps } from "https://www.gstatic.com/firebase
 import {
   collection,
   getDocs,
+  doc,
   getFirestore,
   query,
+  serverTimestamp,
+  updateDoc,
   where
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import {
@@ -11,6 +14,22 @@ import {
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { getShortRecordId } from "./heritage-engine/collector-records.js";
+import { callService } from "./collector-data.js";
+import {
+  PHOTO_CREDIT_MAX,
+  PUBLISHABLE_RIGHTS,
+  buildAllowUpdate,
+  buildWithdrawUpdate,
+  hasPrivatePhotographs,
+  photoPublicationLabel,
+  photoPublicationState
+} from "./heritage-engine/photo-permission.js";
+
+const RIGHTS_LABELS = {
+  "own-work": "I took these photographs myself",
+  "permission-granted": "I have permission to share them",
+  "public-domain-or-open-license": "They are public domain or openly licensed"
+};
 
 const firebaseConfig = {
   apiKey: "AIzaSyDr8hSSoad4Ut1v5J1r2f0eSau0msrB6V4",
@@ -182,10 +201,119 @@ function renderNominations(records) {
     if (shortRecordId) addLink(`collector.html#records/${record.sourceDeviceRecordId}`, `Collector record ${shortRecordId}`);
     if (cleanText(record.promotedPlaceId)) addLink(`place.html?id=${encodeURIComponent(record.promotedPlaceId)}`, "Open the published place");
     if (links.childElementCount) summary.appendChild(links);
+    if (hasPrivatePhotographs(record)) summary.appendChild(buildPhotoPermission(record));
 
     article.appendChild(summary);
     container.appendChild(article);
   });
+}
+
+// Lets the contributor allow publication later, or withdraw it. Saving changes only the permission.
+function buildPhotoPermission(record) {
+  const box = document.createElement("section");
+  box.className = "my-nominations-photos";
+  box.setAttribute("aria-label", "Photograph publication");
+  const title = document.createElement("h4");
+  title.textContent = "Your photographs";
+  const state = document.createElement("p");
+  state.className = "my-nominations-photos__state";
+  state.textContent = photoPublicationLabel(record);
+  const status = document.createElement("p");
+  status.className = "my-nominations-photos__status";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  box.append(title, state);
+
+  const save = async (update, done) => {
+    status.textContent = "Saving...";
+    box.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+    try {
+      await updateDoc(doc(db, "placeNominations", record.id), update);
+      if (update.photoPublication === "withdrawn") {
+        // Removes any public copies now. If this fails, the administrator's check removes them later.
+        await callService("/v1/places:withdraw", { nominationId: record.id })
+          .catch((error) => console.warn("Public copies will be removed later", error?.status || ""));
+      }
+      Object.assign(record, update, { photoPublicationUpdatedAt: new Date() });
+      status.textContent = done;
+      box.replaceWith(buildPhotoPermission(record));
+    } catch (error) {
+      console.warn("Photo permission was not saved", error?.code || "");
+      status.textContent = "This could not be saved. Please try again.";
+      box.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+    }
+  };
+
+  if (photoPublicationState(record) === "allowed") {
+    const credit = document.createElement("p");
+    credit.textContent = `Public credit: ${cleanText(record.photoCredit) || "Contributor"}`;
+    const withdraw = document.createElement("button");
+    withdraw.type = "button";
+    withdraw.className = "admin-button admin-button--secondary";
+    withdraw.textContent = "Withdraw permission";
+    withdraw.addEventListener("click", () => {
+      if (!window.confirm("Withdraw permission? Any public copies of your photographs will be removed. Your private photographs are kept.")) return;
+      save(buildWithdrawUpdate(serverTimestamp()), "Permission withdrawn. Public copies were removed.");
+    });
+    box.append(credit, withdraw, status);
+    return box;
+  }
+
+  const form = document.createElement("form");
+  form.className = "my-nominations-photos__form";
+  const label = document.createElement("label");
+  label.className = "public-auth-checkbox";
+  const tick = document.createElement("input");
+  tick.type = "checkbox";
+  tick.name = "allow";
+  const text = document.createElement("span");
+  text.textContent = "I allow my uploaded photographs to be shown on the public page for this place.";
+  label.append(tick, text);
+  const help = document.createElement("p");
+  help.className = "nomination-field__help";
+  help.textContent = "The administrator chooses which ones to show. The public copy is smaller and has no location, camera or time details. You can withdraw permission at any time.";
+  form.append(label, help);
+
+  let rights = null;
+  if (!PUBLISHABLE_RIGHTS.includes(record.evidenceRightsStatus)) {
+    const rightsLabel = document.createElement("label");
+    rightsLabel.textContent = "About these photographs";
+    rights = document.createElement("select");
+    rights.name = "rights";
+    rights.append(new Option("Choose one", ""));
+    PUBLISHABLE_RIGHTS.forEach((value) => rights.append(new Option(RIGHTS_LABELS[value], value)));
+    rightsLabel.appendChild(rights);
+    form.appendChild(rightsLabel);
+  }
+  const creditLabel = document.createElement("label");
+  creditLabel.textContent = "Public photo credit";
+  const credit = document.createElement("input");
+  credit.type = "text";
+  credit.name = "credit";
+  credit.maxLength = PHOTO_CREDIT_MAX;
+  credit.placeholder = "Your name, or Anonymous contributor";
+  credit.value = cleanText(record.photoCredit);
+  creditLabel.appendChild(credit);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "admin-button";
+  submit.textContent = "Save permission";
+  form.append(creditLabel, submit, status);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!tick.checked) {
+      status.textContent = "Tick the box to allow publication, or leave it unticked to keep your photographs private.";
+      return;
+    }
+    const built = buildAllowUpdate(record, { rightsStatus: rights?.value, credit: credit.value }, serverTimestamp());
+    if (built.error) {
+      status.textContent = built.error;
+      return;
+    }
+    save(built.update, "Permission saved. The administrator can now publish your photographs.");
+  });
+  box.appendChild(form);
+  return box;
 }
 
 async function loadNominationsForUser(user) {
