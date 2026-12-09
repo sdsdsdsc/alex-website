@@ -186,6 +186,10 @@ async function saveMyProfile({ displayName, visible, photo = null, removePhoto =
     photoUrl = `https://firebasestorage.googleapis.com${download.pathname}${download.search}`;
   }
 
+  // Hiding the profile or removing its photograph: delete the public photograph first. If that
+  // fails, nothing is saved and the page says so, so a hidden profile never leaves a public copy.
+  if (!visible || !hasPhoto) await removeFile(publicProfilePhotoPath(key));
+
   const batch = writeBatch(db);
   batch.set(doc(db, "userProfiles", user.uid),
     buildUserProfile({ publicKey: key, displayName: name, visible, hasPhoto }, serverTimestamp()));
@@ -195,7 +199,6 @@ async function saveMyProfile({ displayName, visible, photo = null, removePhoto =
     batch.delete(doc(db, "publicProfiles", key));
   }
   await batch.commit();
-  if (!visible || !hasPhoto) await removeFile(publicProfilePhotoPath(key));
   return { publicKey: key, displayName: name, visible, hasPhoto, photoUrl };
 }
 
@@ -208,8 +211,8 @@ async function removeMyProfile() {
   const user = requireUser();
   const current = await loadMyProfile();
   if (current?.publicKey) {
-    await deleteDoc(doc(db, "publicProfiles", current.publicKey));
     await removeFile(publicProfilePhotoPath(current.publicKey));
+    await deleteDoc(doc(db, "publicProfiles", current.publicKey));
   }
   await removeFile(privateProfilePhotoPath(user.uid));
   await deleteDoc(doc(db, "userProfiles", user.uid));

@@ -896,9 +896,18 @@ test("comments show the public profile only when the author signs them, and neve
   await view.context().close();
 
   // Hidden: every comment goes back to the neutral avatar, and the public photograph is gone.
+  // If deleting the public photograph fails, nothing is saved: the profile stays public, and says so.
   const page = await openAs(browser, OWNER, "my-profile.html");
   await expect(page.locator("#profileVisible")).toBeChecked();
   await page.uncheck("#profileVisible");
+  let storageFailures = 1;
+  // 403: the Storage library does not retry it (it does retry 5xx answers).
+  await page.route(/public-profile-photos%2F/, (route) => (route.request().method() === "DELETE" && storageFailures-- > 0
+    ? route.fulfill({ status: 403, contentType: "application/json", body: "{}" }) : route.fallback()));
+  await page.click("#profileSave");
+  await expect(page.locator("#myProfileStatus")).toContainText("could not be saved");
+  expect((await admin.get(`userProfiles/${OWNER}`)).visible).toBe(true);
+  expect(await admin.get(`publicProfiles/${publicKey}`)).not.toBe(null);
   await page.click("#profileSave");
   await expect(page.locator("#myProfileStatus")).toHaveText("Saved. Your profile is private.");
   expect(await admin.get(`publicProfiles/${publicKey}`)).toBe(null);
