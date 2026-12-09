@@ -55,7 +55,7 @@ import {
   buildPlaceContributionReplyCreatePayload,
   buildPublicPlaceContributionPayload,
   groupPublicPlaceContributionRepliesByContribution
-} from "./heritage-engine/place-contributions.js?v=2026-07-11-13d-public-reply-query";
+} from "./heritage-engine/place-contributions.js?v=2026-12-09-hpr-06h-profiles";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDr8hSSoad4Ut1v5J1r2f0eSau0msrB6V4",
