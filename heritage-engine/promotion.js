@@ -154,12 +154,20 @@ function shouldAllowPromotion(source = {}) {
   return validatePromotionSource(source);
 }
 
+// Only plain objects are rebuilt. Anything else, such as Firestore's serverTimestamp() marker,
+// is kept as it is: rebuilding it would store a meaningless map instead of the time.
+function isPlainObject(value) {
+  if (!value || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function stripPrivateFieldsForPromotion(value) {
   if (Array.isArray(value)) {
     return value.map(stripPrivateFieldsForPromotion);
   }
 
-  if (!value || typeof value !== "object") {
+  if (!isPlainObject(value)) {
     return value;
   }
 

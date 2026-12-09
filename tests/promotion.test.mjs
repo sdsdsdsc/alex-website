@@ -186,3 +186,21 @@ test("private nomination evidence field names remain stripped by the promotion s
     assert.equal(Object.prototype.hasOwnProperty.call(stripped, fieldName), false, `${fieldName} should be stripped`);
   });
 });
+
+test("keeps server timestamp markers intact instead of rebuilding them as plain maps", () => {
+  // The Firestore SDK's serverTimestamp() returns an instance of a class, not a plain object.
+  class ServerTimestampMarker {
+    constructor() {
+      this._methodName = "serverTimestamp";
+    }
+  }
+  const createdAt = new ServerTimestampMarker();
+  const updatedAt = new ServerTimestampMarker();
+  const payload = buildPublicPlacePayloadFromNomination(buildApprovedNomination(), { createdAt, updatedAt });
+  assert.equal(payload.createdAt, createdAt);
+  assert.equal(payload.updatedAt, updatedAt);
+  assert.ok(payload.createdAt instanceof ServerTimestampMarker);
+  const date = new Date("2026-12-09T04:34:10Z");
+  assert.equal(stripPrivateFieldsForPromotion({ at: date }).at, date);
+  assert.deepEqual(stripPrivateFieldsForPromotion({ nested: { submittedByUid: "x", keep: 1 } }), { nested: { keep: 1 } });
+});

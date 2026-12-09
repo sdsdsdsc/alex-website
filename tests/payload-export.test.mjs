@@ -11,7 +11,7 @@ const tempEngineRoot = path.join(tempModuleRoot, "heritage-engine");
 
 await mkdir(tempEngineRoot, { recursive: true });
 
-for (const moduleName of ["validation", "relationships", "search", "export", "nominations"]) {
+for (const moduleName of ["validation", "relationships", "search", "place-photos", "photo-permission", "export", "nominations"]) {
   const sourcePath = path.join(workspaceRoot, "heritage-engine", `${moduleName}.js`);
   const targetPath = path.join(tempEngineRoot, `${moduleName}.mjs`);
   const source = await readFile(sourcePath, "utf8");
@@ -22,6 +22,8 @@ for (const moduleName of ["validation", "relationships", "search", "export", "no
 const nominations = await import(pathToFileURL(path.join(tempEngineRoot, "nominations.mjs")).href);
 const validation = await import(pathToFileURL(path.join(tempEngineRoot, "validation.mjs")).href);
 const publicExport = await import(pathToFileURL(path.join(tempEngineRoot, "export.mjs")).href);
+const placePhotos = await import(pathToFileURL(path.join(tempEngineRoot, "place-photos.mjs")).href);
+const photoPermission = await import(pathToFileURL(path.join(tempEngineRoot, "photo-permission.mjs")).href);
 
 const {
   EVIDENCE_RIGHTS_STATUSES,
@@ -793,4 +795,85 @@ test("evidence rights statuses stay aligned with payload validation coverage", (
   ].forEach((status) => {
     assert(EVIDENCE_RIGHTS_STATUSES.includes(status), `${status} should remain an allowed evidence rights status`);
   });
+});
+
+// ---- HPR #06H: photograph publication ----
+
+const PHOTO_ID = "11111111-2222-4333-8444-555555555555";
+const PHOTO_URL = `https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/place-photos%2Fold-hall%2F${PHOTO_ID}.jpg?alt=media`;
+
+function buildUploadedWithChoice(overrides = {}) {
+  return buildSubmittedNominationPayload(buildValidNominationValues({
+    evidenceRightsStatus: "own-work",
+    evidencePermissionConfirmed: true,
+    evidenceStoragePath: "nomination-evidence/public-user-1/draft-001/photo-001.jpg",
+    evidenceFileName: "photo-001.jpg",
+    evidenceFileContentType: "image/jpeg",
+    evidenceFileSize: 1234,
+    evidenceUploadedAt: "uploaded",
+    evidenceUploadedByUid: "public-user-1",
+    ...overrides
+  }), {
+    createdAt: "created", updatedAt: "updated", submittedAt: "submitted", photoPublicationUpdatedAt: "now",
+    ownershipMetadata: buildSignedInOwnership()
+  });
+}
+
+test("photo publication is off unless the contributor ticks the box", () => {
+  const off = buildUploadedWithChoice();
+  assert.equal(off.photoPublication, "not-allowed");
+  assert.equal(off.photoCredit, undefined);
+  assert.equal(off.photoPublicationUpdatedAt, "now");
+  const on = buildUploadedWithChoice({ photoPublicationAllowed: true, photoCredit: "  A. Person  " });
+  assert.equal(on.photoPublication, "allowed");
+  assert.equal(on.photoCredit, "A. Person");
+  assert.throws(() => buildUploadedWithChoice({ photoPublicationAllowed: true, evidenceRightsStatus: "unknown-needs-review" }), /published only/);
+  assert.throws(() => buildUploadedWithChoice({ photoPublicationAllowed: true, photoCredit: "<b>x</b>" }), /credit/);
+  // Without an uploaded photograph nothing is recorded, and ticking the box is an error.
+  const noPhoto = buildSubmittedNominationPayload(buildValidNominationValues(), {
+    createdAt: "c", updatedAt: "u", submittedAt: "s", photoPublicationUpdatedAt: "now", ownershipMetadata: buildSignedInOwnership()
+  });
+  assert.equal(noPhoto.photoPublication, undefined);
+  assert.throws(() => buildSubmittedNominationPayload(buildValidNominationValues({ photoPublicationAllowed: true }), {
+    createdAt: "c", updatedAt: "u", submittedAt: "s", photoPublicationUpdatedAt: "now", ownershipMetadata: buildSignedInOwnership()
+  }), /Upload a photograph/);
+});
+
+test("permission can be given later and withdrawn", () => {
+  const nomination = { evidenceStoragePath: "nomination-evidence/u/d/p.jpg", evidenceRightsStatus: "unknown-needs-review" };
+  assert.match(photoPermission.buildAllowUpdate(nomination, { credit: "A" }, "t").error, /Choose/);
+  const { update } = photoPermission.buildAllowUpdate(nomination, { rightsStatus: "own-work", credit: "" }, "t");
+  assert.deepEqual(update, { photoPublication: "allowed", photoCredit: null, photoPublicationUpdatedAt: "t", evidenceRightsStatus: "own-work" });
+  const kept = photoPermission.buildAllowUpdate({ ...nomination, evidenceRightsStatus: "permission-granted" }, { credit: "B" }, "t").update;
+  assert.equal(kept.evidenceRightsStatus, undefined, "an already publishable status is not rewritten");
+  assert.match(photoPermission.buildAllowUpdate({}, {}, "t").error, /no uploaded/);
+  assert.deepEqual(photoPermission.buildWithdrawUpdate("t"), { photoPublication: "withdrawn", photoPublicationUpdatedAt: "t" });
+  assert.equal(photoPermission.photoPublicationState({}), "not-asked");
+  assert.equal(photoPermission.photoPublicationState({ photoPublication: "allowed" }), "allowed");
+});
+
+test("only the places service's own addresses are shown as place photographs", () => {
+  const cover = { id: PHOTO_ID, url: PHOTO_URL, width: 1200, height: 900, caption: "Front", credit: "A. Person", rightsStatus: "own-work" };
+  assert.equal(placePhotos.getCoverPhoto({ coverPhoto: cover }).credit, "A. Person");
+  for (const url of ["https://evil.example/x.jpg", PHOTO_URL.replace("alt=media", "alt=media&token=x"),
+    PHOTO_URL.replace("place-photos", "nomination-evidence"), `javascript:alert(1)`]) {
+    assert.equal(placePhotos.getCoverPhoto({ coverPhoto: { ...cover, url } }), null, url);
+  }
+  const safe = (value) => (String(value).startsWith("https://") ? value : "");
+  assert.equal(placePhotos.getPlaceImage({ coverPhoto: cover, imageUrl: "https://example.org/old.jpg" }, safe).kind, "cover");
+  assert.equal(placePhotos.getPlaceImage({ imageUrl: "https://example.org/old.jpg" }, safe).url, "https://example.org/old.jpg");
+  assert.equal(placePhotos.getPlaceImage({}, safe), null);
+  const other = "99999999-2222-4333-8444-555555555555";
+  const ordered = placePhotos.orderPublicPhotos([
+    { ...cover, id: PHOTO_ID }, { ...cover, id: other, url: PHOTO_URL.replace(PHOTO_ID, other) }, { ...cover, id: "stray" }
+  ], [other, PHOTO_ID]);
+  assert.deepEqual(ordered.map(({ id }) => id), [other, PHOTO_ID]);
+});
+
+test("the open-data export uses the published cover photograph", () => {
+  const place = { title: "Old hall", recordStatus: "published", lat: 27.6, lng: 113.8, imageUrl: "https://example.org/old.jpg",
+    coverPhoto: { id: PHOTO_ID, url: PHOTO_URL, width: 1, height: 1, caption: "", credit: "A", rightsStatus: "own-work" } };
+  const node = publicExport.buildPlaceJsonLdNode("old-hall", place);
+  assert.equal(node["schema:image"], PHOTO_URL);
+  assert.equal(JSON.stringify(node).includes("nomination-evidence"), false);
 });

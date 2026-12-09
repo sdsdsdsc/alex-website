@@ -10,6 +10,7 @@ import {
   serverTimestamp,
   where
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { getPlaceImage, orderPublicPhotos } from "./heritage-engine/place-photos.js";
 import {
   getAuth,
   onAuthStateChanged
@@ -661,11 +662,11 @@ function renderLocalHeritageRecord(place) {
 function renderImage(place) {
   if (!els.imageWrap) return;
   els.imageWrap.textContent = "";
-  const imageUrl = toSafeUrl(place.imageUrl);
-  if (imageUrl) {
+  const picture = getPlaceImage(place, toSafeUrl);
+  if (picture) {
     const image = document.createElement("img");
-    image.src = imageUrl;
-    image.alt = cleanText(place.title) || "Community place image";
+    image.src = picture.url;
+    image.alt = picture.caption || cleanText(place.title) || "Community place image";
     els.imageWrap.appendChild(image);
     return;
   }
@@ -677,6 +678,20 @@ function renderImage(place) {
 
 function renderImageCredit(place) {
   if (!els.imageCredit) return;
+  const picture = getPlaceImage(place, toSafeUrl);
+  if (picture?.kind === "cover") {
+    els.imageCredit.textContent = "";
+    [["Photograph", picture.credit], ["Caption", picture.caption], ["Rights", picture.rightsLabel]]
+      .filter(([, value]) => value)
+      .forEach(([label, value]) => {
+        const line = document.createElement("span");
+        const strong = document.createElement("strong");
+        strong.textContent = `${label}: `;
+        line.append(strong, value);
+        els.imageCredit.appendChild(line);
+      });
+    return;
+  }
   const source = cleanText(place.source) || "Alex's Photo Board";
   const contributor = cleanText(place.imageCredit || place.contributor);
   els.imageCredit.textContent = "";
@@ -1198,6 +1213,51 @@ function renderPlace(place) {
   if (els.content) els.content.hidden = false;
 }
 
+// Published photographs, in the administrator's order. Only the places service can add them,
+// and only with the contributor's permission.
+async function loadPlaceGallery(place) {
+  const section = document.getElementById("placeGallery");
+  const list = document.getElementById("placeGalleryList");
+  if (!section || !list) return;
+  const order = Array.isArray(place.photoOrder) ? place.photoOrder : [];
+  section.hidden = true;
+  if (order.length === 0) return;
+  try {
+    const snapshot = await getDocs(collection(db, "communityPlaces", place.id, "photos"));
+    const photos = orderPublicPhotos(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })), order);
+    list.textContent = "";
+    photos.forEach((photo) => {
+      const item = document.createElement("li");
+      const figure = document.createElement("figure");
+      const link = document.createElement("a");
+      link.href = photo.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      const image = document.createElement("img");
+      image.src = photo.url;
+      image.loading = "lazy";
+      image.alt = photo.caption || `Photograph of ${cleanText(place.title) || "this place"}`;
+      if (photo.width && photo.height) {
+        image.width = photo.width;
+        image.height = photo.height;
+      }
+      link.appendChild(image);
+      const caption = document.createElement("figcaption");
+      if (photo.caption) caption.append(photo.caption);
+      const credit = document.createElement("span");
+      credit.className = "place-gallery__credit";
+      credit.textContent = [`Photograph: ${photo.credit}`, photo.rightsLabel].filter(Boolean).join(" · ");
+      caption.appendChild(credit);
+      figure.append(link, caption);
+      item.appendChild(figure);
+      list.appendChild(item);
+    });
+    section.hidden = photos.length === 0;
+  } catch (err) {
+    console.warn("Place photographs could not be loaded", err?.code || "");
+  }
+}
+
 async function loadPlace() {
   const id = new URLSearchParams(window.location.search).get("id");
   if (!id) {
@@ -1223,7 +1283,7 @@ async function loadPlace() {
       return;
     }
     renderPlace(place);
-    await loadApprovedPlaceContributions(snapshot.id);
+    await Promise.all([loadPlaceGallery(place), loadApprovedPlaceContributions(snapshot.id)]);
   } catch (err) {
     console.error("Failed to load community place:", err);
     if (els.status) els.status.textContent = "Could not load this community place record. Please try again later.";

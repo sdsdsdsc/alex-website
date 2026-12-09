@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://firebasestorage.googleapis.com; connect-src 'self' https://firestore.googleapis.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://firebasestorage.googleapis.com https://collector-214395622099.us-central1.run.app; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; upgrade-insecure-requests">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="robots" content="noindex">
+  <title>Collector Accounts | Alex's Photo Board</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="admin-collectors.js?v=2026-12-09-hpr-06h"></script>
+</head>
+<body>
+  <header>
+    <h1><a href="index.html" class="home-link">📸 Alex's Photo Board</a></h1>
+    <nav class="menu-bar" aria-label="Admin navigation">
+      <a href="admin.html" class="nav-link">Admin Dashboard</a>
+      <a href="admin-collectors.html" class="nav-link">Collectors</a>
+      <a href="admin-place-photos.html" class="nav-link">Place Photographs</a>
+      <a href="search.html" class="nav-link">Places</a>
+    </nav>
+  </header>
+  <main class="admin-page">
+    <section class="admin-card admin-card--wide" aria-labelledby="pageTitle">
+      <h2 id="pageTitle">Collector Accounts</h2>
+      <p id="adminStatus" class="admin-status" role="status">Checking admin sign-in...</p>
+      <div id="adminContent" hidden>
+        <p class="admin-help-note">Owners, devices, sync times and upload counts only. Private points, positions, notes and photographs are never shown here and are never changed by these controls.</p>
+        <section aria-labelledby="requestsTitle">
+          <h3 id="requestsTitle">Requests to use a Collector</h3>
+          <div id="requestsList" class="admin-list"></div>
+        </section>
+        <section aria-labelledby="accountsTitle">
+          <h3 id="accountsTitle">Registered Collector accounts</h3>
+          <p id="orphanNote" class="admin-warning-note" hidden></p>
+          <div id="accountsList" class="admin-list"></div>
+        </section>
+        <section aria-labelledby="activityTitle">
+          <h3 id="activityTitle">Administrative activity</h3>
+          <p class="admin-help-note">A protected history: entries can be added, never changed or deleted.</p>
+          <ol id="activityList" class="admin-activity"></ol>
+        </section>
+        <div class="admin-actions"><button type="button" id="refreshButton">Refresh</button></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

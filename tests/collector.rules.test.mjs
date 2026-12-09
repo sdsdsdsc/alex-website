@@ -130,15 +130,62 @@ test("without a collectorAccess entry an account can use nothing, not even its o
   await assertSucceeds(setDoc(doc(store, "placeNominations", "manual"), nomination()));
 });
 
-test("nobody can read or change the access list, or add themselves", async () => {
-  for (const store of [db(OWNER), db(OTHER), db(ADMIN), service(), anyone()]) {
+test("only the service changes the access list; people read only their own entry", async () => {
+  for (const store of [db(OWNER), db(OTHER), db(ADMIN), anyone()]) {
     for (const uid of [OWNER, ADMIN, "new-user"]) {
-      await assertFails(getDoc(doc(store, "collectorAccess", uid)));
-      await assertFails(setDoc(doc(store, "collectorAccess", uid), {}));
+      await assertFails(setDoc(doc(store, "collectorAccess", uid), { status: "active", updatedAt: serverTimestamp() }));
       await assertFails(deleteDoc(doc(store, "collectorAccess", uid)));
     }
     await assertFails(getDocs(collection(store, "collectorAccess")));
   }
+  await assertSucceeds(getDoc(doc(db(OWNER), "collectorAccess", OWNER)));
+  await assertFails(getDoc(doc(db(OTHER), "collectorAccess", OWNER)));
+  await assertFails(getDoc(doc(anyone(), "collectorAccess", OWNER)));
+  await assertSucceeds(getDoc(doc(db(ADMIN), "collectorAccess", OWNER)));
+  await assertSucceeds(getDocs(collection(service(), "collectorAccess")));
+  await assertSucceeds(setDoc(doc(service(), "collectorAccess", "new-user"), { status: "active", updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(service(), "collectorAccess", "new-user"), { status: "owner", updatedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(service(), "collectorAccess", "new-user")));
+  // The places service has nothing to do with Collector accounts.
+  const places = db("places-service", { placesService: true });
+  await assertFails(getDoc(doc(places, "collectorAccess", OWNER)));
+  await assertFails(setDoc(doc(places, "collectorAccess", "x"), { status: "active", updatedAt: serverTimestamp() }));
+});
+
+test("a suspended account keeps reading its own data but cannot change it", async () => {
+  await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "collectorAccess", OWNER), { status: "suspended" }));
+  await assertSucceeds(getDoc(doc(db(OWNER), "deviceRecords", RECORD)));
+  await assertSucceeds(getDoc(doc(db(OWNER), "devices", DEVICE)));
+  await assertSucceeds(getDoc(doc(db(OWNER), "collectorAccounts", OWNER)));
+  await assertFails(updateDoc(doc(db(OWNER), "deviceRecords", RECORD), { ownerNote: "x", updatedAt: serverTimestamp() }));
+  await assertFails(addPhoto(OWNER, PHOTO));
+  await assertFails(uploadBytes(ref(files(OWNER), `collector-photos/${OWNER}/${PHOTO}/thumb.jpg`), JPEG, { contentType: "image/jpeg" }));
+  await assertFails(nominate(OWNER, RECORD));
+  // The upload service cannot add records for a suspended owner either.
+  const id = "66666666-6666-4666-8666-666666666666";
+  await assertFails(setDoc(doc(service(), "deviceRecords", id), record(id)));
+});
+
+test("a signed-in person may ask once for access, in their own name only", async () => {
+  const ask = (uid, extra = {}) => setDoc(doc(db(uid), "collectorAccessRequests", uid),
+    { email: `${uid}@example.org`, state: "waiting", requestedAt: serverTimestamp(), note: "Field club", ...extra });
+  await assertSucceeds(ask("new-user"));
+  await assertFails(ask(OWNER), "already has access");
+  await assertFails(setDoc(doc(db("new-user-2"), "collectorAccessRequests", "someone-else"),
+    { email: "new-user-2@example.org", state: "waiting", requestedAt: serverTimestamp() }));
+  await assertFails(ask("new-user-3", { email: "boss@example.org" }), "own email only");
+  await assertFails(ask("new-user-4", { state: "approved" }));
+  await assertFails(ask("new-user-5", { note: "x".repeat(301) }));
+  await assertFails(updateDoc(doc(db("new-user"), "collectorAccessRequests", "new-user"), { state: "approved" }));
+  await assertFails(updateDoc(doc(db(ADMIN), "collectorAccessRequests", "new-user"), { state: "approved", decidedAt: serverTimestamp() }));
+  await assertSucceeds(getDoc(doc(db("new-user"), "collectorAccessRequests", "new-user")));
+  await assertFails(getDoc(doc(db(OTHER), "collectorAccessRequests", "new-user")));
+  await assertFails(getDocs(collection(db(ADMIN), "collectorAccessRequests")), "the administrator lists them through the service");
+  await assertSucceeds(updateDoc(doc(service(), "collectorAccessRequests", "new-user"), { state: "approved", decidedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(service(), "collectorAccessRequests", "new-user"), { state: "declined", decidedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(db("new-user"), "collectorAccessRequests", "new-user")), "an approved request stays");
+  await assertFails(setDoc(doc(db("places-service", { placesService: true }), "collectorAccessRequests", "places-service"),
+    { email: "places-service@example.org", state: "waiting", requestedAt: serverTimestamp() }));
 });
 
 test("the measurement is immutable, and only the owner edits the private name and note", async () => {

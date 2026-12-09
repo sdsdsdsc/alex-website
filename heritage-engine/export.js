@@ -1,3 +1,4 @@
+import { getCoverPhoto } from "./place-photos.js";
 import { stripUnsafePublicFields } from "./validation.js";
 import { isPublicRecord } from "./search.js";
 import {
@@ -191,7 +192,8 @@ function buildPlaceJsonLdNode(docId, data) {
   const criteriaExplanation = cleanText(data.criteriaExplanation);
   const recordStatus = cleanText(data.recordStatus);
   const location = cleanText(data.location);
-  const imageUrl = toSafeUrl(data.imageUrl);
+  // A published cover photograph takes the place of the older image link.
+  const imageUrl = getCoverPhoto(data)?.url || toSafeUrl(data.imageUrl);
   const source = cleanText(data.source);
   const heritageValue = cleanText(data.heritageValue);
   const condition = cleanText(data.condition);

@@ -200,7 +200,7 @@
             <input id="nominationEvidenceFile" name="evidenceFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-describedby="nominationEvidenceFileHelp nominationEvidenceUploadStatus">
             <div class="nomination-upload-placeholder" role="note">
               <strong>Private review upload.</strong>
-              <span id="nominationEvidenceFileHelp">Choose one JPEG, PNG, WebP, or GIF image up to 5 MB. Uploaded evidence is stored privately for admin review and is not displayed publicly.</span>
+              <span id="nominationEvidenceFileHelp">Choose one JPEG, PNG, WebP, or GIF image up to 5 MB. Uploaded evidence is stored privately for admin review. It is never shown publicly unless you tick the box below.</span>
               <span id="nominationEvidenceUploadStatus" class="nomination-upload-status" role="status" aria-live="polite">No file selected.</span>
             </div>
           </div>
@@ -237,6 +237,19 @@
               <input id="nominationEvidencePermissionConfirmed" name="evidencePermissionConfirmed" type="checkbox">
               <span>I understand I should only provide evidence files or links that I created, have permission to share, or can clearly cite as a public reference.</span>
             </label>
+          </div>
+
+          <div class="nomination-field nomination-field--full nomination-photo-publication">
+            <label class="public-auth-checkbox">
+              <input id="nominationPhotoPublicationAllowed" name="photoPublicationAllowed" type="checkbox" aria-describedby="nominationPhotoPublicationHelp">
+              <span>I allow my uploaded photographs to be shown on the public page for this place if it is approved.</span>
+            </label>
+            <p id="nominationPhotoPublicationHelp" class="nomination-field__help">Optional. Leave it unticked to keep your photographs private. If you tick it, the website publishes a new, smaller copy without location, camera or time details, with the credit below. You can withdraw permission at any time in My nominations, and the public copies are then removed.</p>
+          </div>
+
+          <div class="nomination-field">
+            <label for="nominationPhotoCredit">Public photo credit</label>
+            <input id="nominationPhotoCredit" name="photoCredit" type="text" maxlength="100" placeholder="Your name, or Anonymous contributor">
           </div>
 
           <div class="nomination-field nomination-field--full">

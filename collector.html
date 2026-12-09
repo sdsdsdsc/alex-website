@@ -40,8 +40,16 @@
       <h3>Access restricted</h3>
       <p>You are signed in as <strong id="collectorRestrictedAccount"></strong>. This account cannot use the Collector. It is private and open only to approved accounts.</p>
       <p>You can still use the rest of the website, including nominating a place.</p>
+      <form id="collectorRequestForm" class="collector-request" hidden>
+        <label for="collectorRequestNote">Ask the administrator for access (optional note)</label>
+        <textarea id="collectorRequestNote" maxlength="300" rows="2" placeholder="For example: I volunteer with the local history group."></textarea>
+        <button type="submit" class="admin-button">Request access</button>
+      </form>
+      <p id="collectorRequestState" role="status"></p>
       <div class="admin-actions"><a href="public-auth.html?next=collector.html">Use another account</a><a href="nominate-place.html">Nominate a place</a></div>
     </section>
+
+    <p id="collectorSuspended" class="admin-warning-note collector-wide" role="status" hidden>Your Collector access is paused by the administrator. You can still view your records and photographs, but you cannot add photographs, change records or make nominations from them. Your data is kept.</p>
 
     <div id="collectorSignedIn" class="collector-wide" hidden>
       <div class="collector-tabs" role="tablist" aria-label="My Collector">

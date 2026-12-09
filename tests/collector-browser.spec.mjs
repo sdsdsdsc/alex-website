@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { addExif, admin, buildExif, drawDarkScreen, drawPhotograph, hasCollectorService, isolate, startSite } from "./collector-harness.mjs";
+import { STORAGE, PROJECT, SERVICE, addExif, admin, buildExif, drawDarkScreen, drawPhotograph, hasCollectorService, isolate, startSite } from "./collector-harness.mjs";
 import { getCollectorNominationId, getShortRecordId } from "../heritage-engine/collector-records.js";
 
 test.describe.configure({ mode: "serial" });
@@ -33,7 +33,15 @@ const RECORDS = STEPS.map(([minutes, north, east], index) => ({
 const PRIVATE_NAME = "Grandfather's gate";
 const ID = (index) => getShortRecordId(RECORDS[index].id);
 
-let site, service, servicePort, files;
+const THIRD = "owner-three";
+let site, service, servicePort, files, serviceLines;
+
+/** Sends a command to the local service and waits for its answer line. */
+function command(data) {
+  const answer = new Promise((done) => { serviceLines.once("line", (line) => done(JSON.parse(line))); });
+  service.stdin.write(`${JSON.stringify(data)}\n`);
+  return answer;
+}
 const shots = process.env.COLLECTOR_SHOTS || "";
 const blocked = [];
 const problems = [];
@@ -79,13 +87,14 @@ async function openCard(card) {
 test.beforeAll(async ({ browser }) => {
   site = await startSite();
   if (hasCollectorService()) {
-    service = spawn(process.execPath, [join(process.env.COLLECTOR_REPO, "service/test/server.mjs"), JSON.stringify({ origins: [site.origin], adminUid: ADMIN, allowedOwners: [OWNER, OTHER] })], {
+    service = spawn(process.execPath, [join(process.env.COLLECTOR_REPO, "service/test/server.mjs"), JSON.stringify({ origins: [site.origin], adminUid: ADMIN })], {
       stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, GCLOUD_PROJECT: "demo-collector" }
     });
-    servicePort = await new Promise((done) => { createInterface({ input: service.stdout }).once("line", (line) => done(JSON.parse(line).port)); });
+    serviceLines = createInterface({ input: service.stdout });
+    servicePort = await new Promise((done) => { serviceLines.once("line", (line) => done(JSON.parse(line).port)); });
   }
   await admin.reset();
-  for (const uid of [ADMIN, OWNER, OTHER]) await admin.createUser(uid);
+  for (const uid of [ADMIN, OWNER, OTHER, THIRD]) await admin.createUser(uid);
   await admin.set(`collectorAccess/${OWNER}`, {});
   await admin.set(`devices/${DEVICE}`, {
     ownerUid: OWNER, publicKey: "-", pairedKey: "-", pairingId: "-", fingerprint: "7C41A09E", status: "active",
@@ -439,6 +448,7 @@ test("Nominate this place prepares the existing form, and one record is nominate
   const nomination = await admin.get(`placeNominations/${id}`);
   expect(nomination).toMatchObject({ title: "Test Old Gate", lat: 27.62, lng: 113.851, sourceDeviceRecordId: RECORDS[0].id, sourceAttempt: 1, period: "c. 1900" });
   expect(nomination.evidencePhotos).toHaveLength(1);
+  expect(nomination.photoPublication).toBe("not-allowed");   // the publication box starts unticked
   for (const path of [nomination.evidenceStoragePath, ...nomination.evidencePhotos]) {
     const copy = await admin.file(path);
     expect(copy.subarray(0, 2).toString("hex")).toBe("ffd8");
@@ -491,6 +501,124 @@ test("the administrator reviews and publishes it without private Collector data"
   await expect(owner.locator("#recordDetails")).toContainText("Published as a community place");
   await expect(owner.getByRole("link", { name: "Open the public place" })).toHaveAttribute("href", `place.html?id=${place.id}`);
   await owner.context().close();
+});
+
+test("the contributor allows publication later, and the administrator publishes a clean cover and gallery", async ({ browser }) => {
+  test.skip(!servicePort, "needs the heritage-collector repository next to this one");
+  const id = await getCollectorNominationId(RECORDS[0].id, 1);
+  const [place] = await admin.list("communityPlaces");
+  // Nothing can be published before the contributor agrees, not even by the administrator's own request.
+  const early = await openAs(browser, ADMIN, `admin-place-photos.html?place=${place.id}`);
+  await expect(early.locator("#sourcesList")).toContainText("has not allowed publication");
+  await expect(early.locator("#sourcesList").getByRole("button", { name: "Publish" })).toHaveCount(0);
+  const refused = await early.evaluate(async ([placeId, nominationId, sourcePath]) => {
+    const { callService } = await import("./collector-data.js");
+    return callService("/v1/admin/places:publish", { placeId, nominationId, sourcePath }).then(() => "published", (error) => error.status);
+  }, [place.id, id, (await admin.get(`placeNominations/${id}`)).evidenceStoragePath]);
+  expect(refused).toBe(409);
+  await early.context().close();
+
+  const owner = await openAs(browser, OWNER, "my-nominations.html");
+  const card = owner.locator(`[id="nomination-${id}"]`);
+  await expect(card.locator(".my-nominations-photos")).toContainText("Your photographs are private.");
+  await card.getByRole("button", { name: "Save permission" }).click();
+  await expect(card.locator(".my-nominations-photos__status")).toContainText("Tick the box");
+  await card.locator('.my-nominations-photos input[type="checkbox"]').check();
+  await card.locator('.my-nominations-photos select').selectOption("own-work");
+  await card.locator('.my-nominations-photos input[name="credit"]').fill("O. Owner");
+  await card.getByRole("button", { name: "Save permission" }).click();
+  await expect(card.locator(".my-nominations-photos")).toContainText("You allowed these photographs to be published.");
+  expect(await admin.get(`placeNominations/${id}`)).toMatchObject({ photoPublication: "allowed", photoCredit: "O. Owner", evidenceRightsStatus: "own-work" });
+  await shoot(owner, "11-photo-permission", { fullPage: true });
+  await owner.context().close();
+
+  const page = await openAs(browser, ADMIN, `admin-place-photos.html?place=${place.id}`);
+  const sources = page.locator("#sourcesList");
+  await expect(sources.locator("img")).toHaveCount(2);
+  await sources.getByRole("button", { name: "Publish as cover" }).first().click();
+  await expect(page.locator("#publishedList img")).toHaveCount(1);
+  await sources.getByRole("button", { name: "Publish", exact: true }).first().click();
+  await expect(page.locator("#publishedList img")).toHaveCount(2);
+  await expect(sources.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+  page.on("dialog", (dialog) => dialog.accept(dialog.type() === "prompt" ? "South gate" : undefined));
+  await page.locator("#publishedList li").nth(1).getByRole("button", { name: "Caption" }).click();
+  await expect(page.locator("#publishedList")).toContainText("South gate");
+  await page.locator("#publishedList li").nth(1).getByRole("button", { name: "Make cover" }).click();
+  await expect(page.locator("#publishedList li").nth(1)).toContainText("Cover");
+  await shoot(page, "12-admin-place-photos", { fullPage: true });
+  await page.context().close();
+
+  const published = await admin.get(`communityPlaces/${place.id}`);
+  expect(published.photoOrder).toHaveLength(2);
+  expect(published.coverPhoto.caption).toBe("South gate");
+  expect(published.coverPhoto.url).toMatch(new RegExp(`^https://firebasestorage\\.googleapis\\.com/v0/b/${PROJECT}\\.appspot\\.com/o/place-photos%2F${place.id}%2F[0-9a-f-]{36}\\.jpg\\?alt=media$`));
+  const text = JSON.stringify(published).toLowerCase();
+  for (const secret of [RECORDS[0].id, DEVICE, OWNER, "nomination-evidence", "token", PRIVATE_NAME]) expect(text).not.toContain(secret.toLowerCase());
+  for (const photoId of published.photoOrder) {
+    const file = await (await fetch(`http://${STORAGE}/v0/b/${PROJECT}.appspot.com/o/${encodeURIComponent(`place-photos/${place.id}/${photoId}.jpg`)}?alt=media`)).arrayBuffer();
+    const bytes = Buffer.from(file);
+    expect(bytes.subarray(0, 2).toString("hex")).toBe("ffd8");
+    for (const secret of ["Exif", "SONY", "ILCE"]) expect(bytes.includes(secret)).toBe(false);
+  }
+  // The private originals are untouched.
+  const nomination = await admin.get(`placeNominations/${id}`);
+  expect((await admin.file(nomination.evidenceStoragePath)).subarray(0, 2).toString("hex")).toBe("ffd8");
+
+  const visitor = await browser.newContext();
+  await isolate(visitor, { servicePort, blocked });
+  const view = await visitor.newPage();
+  watch(view);
+  await view.goto(`${site.origin}/place.html?id=${place.id}&section=comments-photos`);
+  await expect(view.locator("#placeImageWrap img")).toHaveAttribute("src", published.coverPhoto.url);
+  await expect(view.locator("#placeImageCredit")).toContainText("O. Owner");
+  await expect(view.locator("#placeGalleryList img")).toHaveCount(2);
+  await expect.poll(() => view.locator("#placeGalleryList img").first().evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+  await shoot(view, "13-public-gallery", { fullPage: true });
+  await view.goto(`${site.origin}/search.html`);
+  await expect(view.locator(".community-result-card", { hasText: "Test Old Gate" }).locator("img")).toHaveAttribute("src", published.coverPhoto.url);
+  await visitor.close();
+});
+
+test("withdrawing permission removes every public copy and keeps the originals", async ({ browser }) => {
+  test.skip(!servicePort, "needs the heritage-collector repository next to this one");
+  const id = await getCollectorNominationId(RECORDS[0].id, 1);
+  const [place] = await admin.list("communityPlaces");
+  const before = await admin.get(`communityPlaces/${place.id}`);
+  const owner = await openAs(browser, OWNER, "my-nominations.html");
+  owner.on("dialog", (dialog) => dialog.accept());
+  const card = owner.locator(`[id="nomination-${id}"]`);
+  // The first removal request fails: the page says so and offers a retry.
+  let failures = 1;
+  await owner.route(`${SERVICE}/v1/places:withdraw`, (route) => (failures-- > 0
+    ? route.fulfill({ status: 503, contentType: "application/json", body: "{}" }) : route.fallback()));
+  await card.getByRole("button", { name: "Withdraw permission" }).click();
+  await expect(card.locator(".my-nominations-photos")).toContainText("could not be removed yet");
+  expect(((await admin.get(`communityPlaces/${place.id}`)).photoOrder ?? []).length).toBe(2);
+  await card.getByRole("button", { name: "Remove public copies now" }).click();
+  await expect(card.locator(".my-nominations-photos")).toContainText("You withdrew permission");
+  await expect(card.locator(".my-nominations-photos")).not.toContainText("could not be removed yet");
+  await owner.context().close();
+  // My nominations asked the service to remove the copies at once; no trigger is needed.
+  await expect.poll(async () => ((await admin.get(`communityPlaces/${place.id}`)).photoOrder ?? []).length).toBe(0);
+  expect((await admin.list("placePhotoSources")).every(({ state }) => state === "withdrawn")).toBe(true);
+  expect(await command({ withdraw: id })).toEqual({ removed: 0 });   // the trigger, if enabled later, finds nothing left
+  const after = await admin.get(`communityPlaces/${place.id}`);
+  expect(after.photoOrder ?? []).toEqual([]);
+  expect(after.coverPhoto ?? null).toBe(null);
+  for (const photoId of before.photoOrder) {
+    expect((await fetch(`http://${STORAGE}/v0/b/${PROJECT}.appspot.com/o/${encodeURIComponent(`place-photos/${place.id}/${photoId}.jpg`)}?alt=media`)).status).toBe(404);
+  }
+  const nomination = await admin.get(`placeNominations/${id}`);
+  for (const path of [nomination.evidenceStoragePath, ...nomination.evidencePhotos]) expect(await admin.file(path)).not.toBe(null);
+  const visitor = await browser.newContext();
+  await isolate(visitor, { servicePort, blocked });
+  const view = await visitor.newPage();
+  watch(view);
+  await view.goto(`${site.origin}/place.html?id=${place.id}&section=comments-photos`);
+  await expect(view.locator("#placeTitle")).toContainText("Test Old Gate");
+  await expect(view.locator("#placeGallery")).toBeHidden();
+  await expect(view.locator("#placeImageWrap img")).toHaveCount(0);
+  await visitor.close();
 });
 
 test("a manual nomination needs no Collector", async ({ browser }) => {
@@ -562,6 +690,46 @@ test("a Collector pairs, uploads a signed record, and is refused after it is rev
   await expect(page.locator("#deviceList")).toContainText("Revoked");
   measurement[16] ^= 1;
   expect([401, 403]).toContain((await send(proto.INGEST, measurement)).status);
+  await page.context().close();
+});
+
+test("the administrator approves, suspends and restores Collector access, and every step is recorded", async ({ browser }) => {
+  test.skip(!servicePort, "needs the heritage-collector repository next to this one");
+  const person = await openAs(browser, THIRD, "collector.html");
+  await expect(person.locator("#collectorRestricted")).toBeVisible();
+  await person.fill("#collectorRequestNote", "Local history group");
+  await person.getByRole("button", { name: "Request access" }).click();
+  await expect(person.locator("#collectorRequestState")).toContainText("waiting for the administrator");
+  await person.reload();
+  await expect(person.locator("#collectorRequestState")).toContainText("waiting for the administrator");
+  await expect(person.locator("#collectorRequestForm")).toBeHidden();
+
+  const page = await openAs(browser, ADMIN, "admin-collectors.html");
+  page.on("dialog", (dialog) => dialog.accept(dialog.type() === "prompt" ? "Checked by phone" : undefined));
+  await expect(page.locator("#requestsList")).toContainText(`${THIRD}@example.org`);
+  await expect(page.locator("#accountsList")).toContainText(OWNER);   // entries from before HPR #06H have no email
+  await expect(page.locator("#accountsList")).toContainText("10 uploads");
+  const listed = await page.locator("#adminContent").innerText();
+  for (const secret of [PRIVATE_NAME, String(RECORDS[0].lat), "latE7"]) expect(listed).not.toContain(secret);
+  await page.locator("#requestsList").getByRole("button", { name: "Approve" }).click();
+  await expect(page.locator("#requestsList")).toContainText("No requests are waiting.");
+  const third = page.locator(".admin-list__item", { hasText: `${THIRD}@example.org` });
+  await expect(third).toContainText("active");
+  await third.getByRole("button", { name: "Suspend access" }).click();
+  await expect(third).toContainText("suspended");
+  expect((await admin.get(`collectorAccess/${THIRD}`)).status).toBe("suspended");
+  await person.reload();
+  await expect(person.locator("#collectorSuspended")).toBeVisible();
+  await third.getByRole("button", { name: "Restore access" }).click();
+  await expect(third).toContainText("active");
+  await expect(page.locator("#activityList")).toContainText("access.approve");
+  await expect(page.locator("#activityList")).toContainText("access.suspend");
+  await expect(page.locator("#activityList")).toContainText("access.restore");
+  await expect(page.locator("#activityList")).toContainText("photo.withdraw");
+  await shoot(page, "14-admin-collectors", { fullPage: true });
+  const history = await admin.list("adminActivity");
+  expect(history.length).toBeGreaterThanOrEqual(7);
+  await person.context().close();
   await page.context().close();
 });
 

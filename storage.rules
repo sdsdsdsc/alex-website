@@ -11,6 +11,12 @@ service firebase.storage {
         && request.auth.uid == 'VT3I9KMktMXsdJeyYBye54Sgnqu2';
     }
 
+    // The service that makes public place photographs (HPR #06H). It signs in with its own claim.
+    function isPlacesService() {
+      return isSignedIn()
+        && request.auth.token.get('placesService', false) == true;
+    }
+
     function isAllowedNominationEvidenceImage() {
       return request.resource != null
         && request.resource.size > 0
@@ -29,8 +35,40 @@ service firebase.storage {
       allow create, update: if isSignedIn()
         && request.auth.uid == uid
         && isAllowedNominationEvidenceImage();
-      allow read: if isAdmin();
+      allow read: if isAdmin() || isPlacesService();
       allow delete: if false;
+    }
+
+    // Photographs the administrator adds to a place directly. Private until the places
+    // service makes a sanitized public copy.
+    match /place-photo-uploads/{uid}/{fileId} {
+      allow create: if isAdmin()
+        && request.auth.uid == uid
+        && fileId.matches('^[A-Za-z0-9-]{1,64}$')
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|gif|heic|heif)');
+      allow get: if isAdmin() || isPlacesService();
+      allow delete: if isAdmin() || isPlacesService();
+    }
+
+    // Public, sanitized place photographs. Anyone can open one file, nobody can list the folder,
+    // and only the places service writes, for a source entry that is being published.
+    function isUploadingSource(source, placeId) {
+      return source.placeId == placeId && source.state == 'uploading';
+    }
+
+    match /place-photos/{placeId}/{fileName} {
+      allow get: if true;
+      allow create, update: if isPlacesService()
+        && fileName.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}[.]jpg$')
+        && request.resource.contentType == 'image/jpeg'
+        && request.resource.size > 0
+        && request.resource.size <= 1024 * 1024
+        && isUploadingSource(firestore.get(
+          /databases/(default)/documents/placePhotoSources/$(fileName.replace('[.]jpg$', ''))
+        ).data, placeId);
+      allow delete: if isPlacesService();
     }
 
     match /place-contribution-images/{uid}/{contributionDraftId}/{fileId} {
@@ -47,10 +85,22 @@ service firebase.storage {
     // metadata. Each must belong to a saved photo entry, which counts towards the
     // account's limit. Nobody but the owner, including the administrator, can read them.
     // Like the Firestore rules: only accounts with a collectorAccess/{uid} document.
+    // Suspended accounts (HPR #06H) can still open their own copies, but not add or remove any.
+    // Without a collectorAccess document, get() fails and the request is refused.
+    function collectorStatus(uid) {
+      return firestore.get(/databases/(default)/documents/collectorAccess/$(uid)).data.get('status', 'active');
+    }
+
     function isCollectorPhotoOwner(uid) {
       return isSignedIn()
         && request.auth.uid == uid
-        && firestore.exists(/databases/(default)/documents/collectorAccess/$(uid));
+        && collectorStatus(uid) == 'active';
+    }
+
+    function isCollectorPhotoReader(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && collectorStatus(uid) in ['active', 'suspended'];
     }
 
     function isAllowedCollectorCopy(uid, photoId, fileName) {
@@ -66,7 +116,8 @@ service firebase.storage {
     }
 
     match /collector-photos/{uid}/{photoId}/{fileName} {
-      allow get, delete: if isCollectorPhotoOwner(uid);
+      allow get: if isCollectorPhotoReader(uid);
+      allow delete: if isCollectorPhotoOwner(uid);
       allow create, update: if isCollectorPhotoOwner(uid) && isAllowedCollectorCopy(uid, photoId, fileName);
     }
 
