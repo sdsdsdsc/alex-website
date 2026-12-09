@@ -17,8 +17,12 @@ import { parseShortRecordId } from "./heritage-engine/collector-records.js";
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
 const THUMB = { edge: 360, limit: 150 * 1024, quality: 0.78 };
 const WEB = { edge: 2048, limit: 2 * 1024 * 1024, quality: 0.84 };
-// The reader can miss a sharp code at one size and find it at another, so several are tried.
-const CODE_EDGES = [1400, 1000, 600];
+// The reader can miss a sharp code in one version of a picture and find it in another, so several are
+// tried: [longest edge, how to change each brightness]. Around a bright screen in a dark place, camera
+// noise looks like code patterns. Making everything dark equally dark removes it.
+const flatten = (value) => Math.max(value, 96);
+const blackOrWhite = (value) => (value > 160 ? 255 : 0);
+const CODE_VERSIONS = [[1400], [1000, flatten], [1000, blackOrWhite], [1000], [600, flatten], [600]];
 
 const toHex = (buffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
@@ -78,12 +82,19 @@ async function encodeJpeg(opened, { edge, limit, quality }) {
   return null;
 }
 
+function changeBrightness({ data }, change) {
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = data[i + 1] = data[i + 2] = change(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]);
+  }
+}
+
 /** Looks for the QR code of a Collector's record ID screen. */
 function findRecordCode(opened) {
   let canvas = null;
-  for (const edge of CODE_EDGES) {
+  for (const [edge, change] of CODE_VERSIONS) {
     canvas = drawImage(canvas ? { image: canvas, turn: 0 } : opened, edge);
     const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    if (change) changeBrightness(pixels, change);
     const found = parseShortRecordId(globalThis.jsQR(pixels.data, pixels.width, pixels.height)?.data);
     if (found) return found;
   }
