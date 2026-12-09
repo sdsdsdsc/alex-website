@@ -4,8 +4,8 @@ import { makeSyntheticGeneralizedPointContract } from "./fixtures/generalized-po
 
 const APP_ORIGIN = "http://127.0.0.1:4173";
 const NOMINATION_UPLOAD_MODULE_VERSION = "2026-12-06-hpr-06f";
-const PLACE_CONTRIBUTION_UPLOAD_MODULE_VERSION = "2026-07-11-13d-public-reply-query";
-const COMMUNITY_PUBLICATION_VERSION = "2026-08-17-community-publication-state";
+const PLACE_CONTRIBUTION_UPLOAD_MODULE_VERSION = "2026-12-09-hpr-06h-profiles";
+const COMMUNITY_PUBLICATION_VERSION = "2026-12-09-hpr-06h-profiles";
 const EXPORT_PAGE_VERSION = "2026-12-06-hpr-06f";
 const MAP_PAGE_VERSION = "2026-11-08-pink-project-area";
 const OFFICIAL_HERITAGE_PREVIEW_VERSION = "2026-08-09-kuixing-pavilion-point";
@@ -136,6 +136,8 @@ async function mockFirestoreCollections(page, collections = {}) {
     }
     export function serverTimestamp() { return { seconds: 0, nanoseconds: 0 }; }
     export async function addDoc() { throw new Error("Unexpected fixture write"); }
+    export async function deleteDoc() { throw new Error("Unexpected fixture write"); }
+    export function writeBatch() { throw new Error("Unexpected fixture write"); }
   `;
 
   await page.route(/firebase-firestore\.js(?:\?.*)?$/, (route) => route.fulfill({

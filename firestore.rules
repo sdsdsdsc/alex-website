@@ -456,7 +456,8 @@ service cloud.firestore {
           'contributionStatus',
           'createdAt',
           'updatedAt',
-          'reviewedAt'
+          'reviewedAt',
+          'publicAuthorKey'
         ])
         && resource.data.keys().hasAll([
           'placeId',
@@ -476,7 +477,8 @@ service cloud.firestore {
           'contributionStatus',
           'createdAt',
           'updatedAt',
-          'reviewedAt'
+          'reviewedAt',
+          'publicAuthorKey'
         ])
         && request.resource.data.keys().hasAll([
           'placeId',
@@ -514,6 +516,7 @@ service cloud.firestore {
           'submittedByUid',
           'submitterEmail',
           'submitterDisplayName',
+          'publicAuthorKey',
           'contributionStatus',
           'createdAt',
           'updatedAt'
@@ -624,6 +627,7 @@ service cloud.firestore {
         )
         && isValidUploadedContributionImageMetadata()
         && isOptionalString('submitterDisplayName', 120)
+        && isOwnPublicAuthorKey()
         && (
           !hasField('submitterEmail')
           || request.resource.data.submitterEmail == null
@@ -1135,7 +1139,8 @@ service cloud.firestore {
           'replyStatus',
           'submittedAt',
           'approvedAt',
-          'publicSafe'
+          'publicSafe',
+          'publicAuthorKey'
         ])
         && resource.data.keys().hasAll([
           'placeId',
@@ -1153,7 +1158,8 @@ service cloud.firestore {
           'replyStatus',
           'submittedAt',
           'approvedAt',
-          'publicSafe'
+          'publicSafe',
+          'publicAuthorKey'
         ])
         && request.resource.data.keys().hasAll([
           'placeId',
@@ -1175,7 +1181,8 @@ service cloud.firestore {
           'replyStatus',
           'submittedAt',
           'submittedByUid',
-          'submittedByDisplayName'
+          'submittedByDisplayName',
+          'publicAuthorKey'
         ])
         && request.resource.data.keys().hasAll([
           'placeId',
@@ -1202,7 +1209,8 @@ service cloud.firestore {
           'contributionStatus',
           'createdAt',
           'updatedAt',
-          'reviewedAt'
+          'reviewedAt',
+          'publicAuthorKey'
         ]);
     }
 
@@ -1216,6 +1224,7 @@ service cloud.firestore {
         && request.resource.data.replyStatus == 'submitted'
         && request.resource.data.submittedByUid == request.auth.uid
         && isOptionalString('submittedByDisplayName', 120)
+        && isOwnPublicAuthorKey()
         && request.resource.data.submittedAt is timestamp
         && hasApprovedParentContributionForReply();
     }
@@ -1232,7 +1241,8 @@ service cloud.firestore {
         && request.resource.data.placeId == resource.data.placeId
         && request.resource.data.contributionId == resource.data.contributionId
         && request.resource.data.replyText == resource.data.replyText
-        && request.resource.data.submittedAt == resource.data.submittedAt;
+        && request.resource.data.submittedAt == resource.data.submittedAt
+        && request.resource.data.get('publicAuthorKey', null) == resource.data.get('publicAuthorKey', null);
     }
 
     function isValidPlaceContributionReplyRejectUpdate() {
@@ -1342,6 +1352,100 @@ service cloud.firestore {
         && request.resource.data.state in ['approved', 'declined']
         && request.resource.data.decidedAt == request.time;
       allow delete: if request.auth != null && request.auth.uid == uid && resource.data.state != 'approved';
+    }
+
+    // ---- User profiles (HPR #06H) ----
+    // userProfiles/{uid}: private settings, only for the owner (and the administrator to read).
+    // profileKeys/{key}: private claim that a random public key belongs to one account. Never deleted,
+    //   so a removed key can never be taken over by someone else.
+    // publicProfiles/{key}: the public card, only while the owner has chosen to show it. It holds a
+    //   name and an optional photograph, never an email address or account ID.
+    function isProfileKey(key) {
+      return key is string && key.matches('^[A-Za-z0-9_-]{24}$');
+    }
+
+    function ownsProfileKey(key) {
+      return request.auth != null
+        && isProfileKey(key)
+        && exists(/databases/$(database)/documents/profileKeys/$(key))
+        && get(/databases/$(database)/documents/profileKeys/$(key)).data.uid == request.auth.uid;
+    }
+
+    // The same check after this write, for the first save that claims the key in the same batch.
+    function ownsProfileKeyAfter(key) {
+      return request.auth != null
+        && isProfileKey(key)
+        && existsAfter(/databases/$(database)/documents/profileKeys/$(key))
+        && getAfter(/databases/$(database)/documents/profileKeys/$(key)).data.uid == request.auth.uid;
+    }
+
+    function isPublicProfileName(value) {
+      return value is string
+        && value.size() >= 1
+        && value.size() <= 60
+        && value.matches('^[^\\s](.*[^\\s])?$')
+        && !value.matches('.*@.*');
+    }
+
+    function isPublicProfilePhotoUrl(value, key) {
+      return value is string
+        && value.size() <= 400
+        && value.matches('^https://firebasestorage[.]googleapis[.]com/v0/b/[a-z0-9.-]+/o/public-profile-photos%2F' + key + '%2Fphoto[.]jpg[?]alt=media&token=[A-Za-z0-9-]+$');
+    }
+
+    function isOwnPublicAuthorKey() {
+      return !('publicAuthorKey' in request.resource.data)
+        || ownsProfileKey(request.resource.data.publicAuthorKey);
+    }
+
+    function isProfileUser() {
+      return request.auth != null && !isCollectorService() && !isPlacesService();
+    }
+
+    match /profileKeys/{key} {
+      allow get: if request.auth != null && resource.data.uid == request.auth.uid || isAdmin();
+      allow create: if isProfileUser()
+        && isProfileKey(key)
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      allow list, update, delete: if false;
+    }
+
+    match /userProfiles/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isProfileUser()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['publicKey', 'displayName', 'visible', 'hasPhoto', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['publicKey', 'displayName', 'visible', 'hasPhoto', 'updatedAt'])
+        && isProfileKey(request.resource.data.publicKey)
+        && getAfter(/databases/$(database)/documents/profileKeys/$(request.resource.data.publicKey)).data.uid == uid
+        && (resource == null || request.resource.data.publicKey == resource.data.publicKey)
+        && (request.resource.data.displayName == '' || isPublicProfileName(request.resource.data.displayName))
+        && request.resource.data.visible is bool
+        && request.resource.data.hasPhoto is bool
+        && (!request.resource.data.visible || isPublicProfileName(request.resource.data.displayName))
+        // Hidden means hidden: the public card must be gone in the same save.
+        && (request.resource.data.visible
+          || !existsAfter(/databases/$(database)/documents/publicProfiles/$(request.resource.data.publicKey)))
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if request.auth != null && request.auth.uid == uid
+        && !existsAfter(/databases/$(database)/documents/publicProfiles/$(resource.data.publicKey));
+    }
+
+    match /publicProfiles/{key} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isProfileUser()
+        && ownsProfileKeyAfter(key)
+        && getAfter(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data.publicKey == key
+        && getAfter(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data.visible == true
+        && request.resource.data.keys().hasOnly(['displayName', 'photoUrl', 'updatedAt'])
+        && request.resource.data.displayName == getAfter(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data.displayName
+        && (!('photoUrl' in request.resource.data) || isPublicProfilePhotoUrl(request.resource.data.photoUrl, key))
+        && request.resource.data.updatedAt == request.time;
+      // The owner hides or removes it; the administrator can take down an unsuitable profile.
+      allow delete: if ownsProfileKey(key) || isAdmin();
     }
 
     match /placeContributions/{contributionId} {

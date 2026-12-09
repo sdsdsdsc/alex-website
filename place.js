@@ -11,6 +11,9 @@ import {
   where
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { getPlaceImage, orderPublicPhotos } from "./heritage-engine/place-photos.js";
+import { NEUTRAL_PUBLIC_NAME } from "./heritage-engine/profiles.js";
+import { loadMyProfile, loadPublicProfiles } from "./profile-data.js";
+import { buildUserAvatar } from "./user-avatar.js";
 import {
   getAuth,
   onAuthStateChanged
@@ -52,7 +55,7 @@ import {
   buildPlaceContributionReplyCreatePayload,
   buildPublicPlaceContributionPayload,
   groupPublicPlaceContributionRepliesByContribution
-} from "./heritage-engine/place-contributions.js?v=2026-07-11-13d-public-reply-query";
+} from "./heritage-engine/place-contributions.js?v=2026-12-09-hpr-06h-profiles";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDr8hSSoad4Ut1v5J1r2f0eSau0msrB6V4",
@@ -124,6 +127,8 @@ const els = {
 let placeMap = null;
 let currentPlace = null;
 let currentUser = null;
+// The signed-in person's own profile; only a shown profile can sign a comment or reply.
+let myProfile = null;
 let lastContributionTrigger = null;
 const validSections = new Set(["overview", "comments-photos"]);
 
@@ -171,6 +176,7 @@ function setContributionEntryState(user) {
   currentUser = user || null;
   const isSignedIn = Boolean(user);
   refreshReplyEntryStates();
+  refreshSignOptions();
 
   if (els.contributionSignedOut) {
     els.contributionSignedOut.hidden = isSignedIn;
@@ -360,6 +366,7 @@ async function handleContributionSubmit(event) {
       submittedByUid: currentUser.uid,
       submitterEmail: currentUser.email || "",
       submitterDisplayName: currentUser.displayName || "",
+      publicAuthorKey: getPublicAuthorKey(els.contributionForm),
       ...getContributionFormValues(),
       ...uploadedImageMetadata
     }, {
@@ -434,6 +441,53 @@ function handleContributionModalKeydown(event) {
   }
 }
 
+/** "Sign with my public profile": off by default, and only possible while the profile is shown. */
+function buildSignOption() {
+  const wrapper = document.createElement("div");
+  wrapper.className = "profile-sign-option";
+  const label = document.createElement("label");
+  label.className = "place-contribution-form__checkbox";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.name = "signWithProfile";
+  const text = document.createElement("span");
+  label.append(box, text);
+  const hint = document.createElement("p");
+  hint.className = "profile-sign-option__hint";
+  wrapper.append(label, hint);
+  updateSignOption(wrapper);
+  return wrapper;
+}
+
+function updateSignOption(wrapper) {
+  const box = wrapper.querySelector("input");
+  const text = wrapper.querySelector("span");
+  const hint = wrapper.querySelector(".profile-sign-option__hint");
+  const shown = Boolean(myProfile?.visible && myProfile?.displayName);
+  box.disabled = !shown;
+  if (!shown) box.checked = false;
+  text.textContent = shown
+    ? `Show my public profile (${myProfile.displayName}) with this`
+    : "Show my public profile with this";
+  hint.replaceChildren();
+  if (!shown) {
+    const link = document.createElement("a");
+    link.href = "my-profile.html";
+    link.textContent = "My Profile";
+    hint.append("Without a public profile, this appears with a neutral avatar and no name. Set one up on ", link, ".");
+  }
+}
+
+function refreshSignOptions() {
+  document.querySelectorAll(".profile-sign-option").forEach(updateSignOption);
+}
+
+/** The public key to store, only when the author ticked the option and the profile is shown. */
+function getPublicAuthorKey(form) {
+  const box = form?.querySelector('.profile-sign-option input[name="signWithProfile"]');
+  return box?.checked && myProfile?.visible ? myProfile.publicKey : undefined;
+}
+
 async function handleReplySubmit(event) {
   event.preventDefault();
 
@@ -474,7 +528,8 @@ async function handleReplySubmit(event) {
       contributionId,
       replyText: textarea?.value || "",
       submittedByUid: currentUser.uid,
-      submittedByDisplayName: currentUser.displayName || ""
+      submittedByDisplayName: currentUser.displayName || "",
+      publicAuthorKey: getPublicAuthorKey(form)
     }, {
       submittedAt: serverTimestamp()
     });
@@ -890,7 +945,7 @@ function getReplySortTime(reply) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function renderContributionReplies(replies, footer) {
+function renderContributionReplies(replies, footer, profiles = new Map()) {
   if (!Array.isArray(replies) || replies.length === 0 || !footer) return;
 
   const wrapper = document.createElement("div");
@@ -910,6 +965,14 @@ function renderContributionReplies(replies, footer) {
     .forEach((reply) => {
       const item = document.createElement("article");
       item.className = "place-contribution-card__reply-item";
+
+      const profile = profiles.get(reply.publicAuthorKey);
+      if (profile) {
+        const author = document.createElement("p");
+        author.className = "place-contribution-card__reply-author";
+        author.append(buildUserAvatar({ ...profile, key: reply.publicAuthorKey, size: "small" }), profile.displayName);
+        item.appendChild(author);
+      }
 
       const text = document.createElement("p");
       text.className = "place-contribution-card__reply-text";
@@ -977,14 +1040,14 @@ function renderContributionReplyEntry(contribution, card) {
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
 
-  form.append(label, actions, status);
+  form.append(label, buildSignOption(), actions, status);
   form.addEventListener("submit", handleReplySubmit);
 
   entry.append(signedOut, form);
   card.appendChild(entry);
 }
 
-function renderApprovedPlaceContributions(contributions, repliesByContribution = {}) {
+function renderApprovedPlaceContributions(contributions, repliesByContribution = {}, profiles = new Map()) {
   if (!els.contributionsList || !els.contributionsEmpty) return;
   els.contributionsList.textContent = "";
 
@@ -1004,20 +1067,15 @@ function renderApprovedPlaceContributions(contributions, repliesByContribution =
     card.className = "place-contribution-card";
 
     const dateText = formatRecordDate(contribution.reviewedAt || contribution.updatedAt || contribution.createdAt);
-    const contributorName = cleanText(
-      contribution.publicContributorName
-      || contribution.contributorDisplayName
-      || contribution.contributorName
-      || "Approved community contributor"
-    );
+    // Only a public profile its author chose to show; otherwise a neutral avatar and no name.
+    const profile = profiles.get(contribution.publicAuthorKey) || null;
+    const contributorName = profile?.displayName || NEUTRAL_PUBLIC_NAME;
 
     const header = document.createElement("div");
     header.className = "place-contribution-card__header";
 
-    const avatar = document.createElement("div");
-    avatar.className = "place-contribution-card__avatar";
-    avatar.setAttribute("aria-hidden", "true");
-    avatar.textContent = contributorName.charAt(0).toUpperCase() || "C";
+    // Only a name and photograph the contributor chose to make public; otherwise a neutral avatar.
+    const avatar = buildUserAvatar({ ...profile, key: contribution.publicAuthorKey });
 
     const identity = document.createElement("div");
     identity.className = "place-contribution-card__identity";
@@ -1057,7 +1115,7 @@ function renderApprovedPlaceContributions(contributions, repliesByContribution =
       : "Approved community contribution";
     footer.appendChild(meta);
 
-    renderContributionReplies(repliesByContribution[contribution.id] || [], footer);
+    renderContributionReplies(repliesByContribution[contribution.id] || [], footer, profiles);
 
     card.appendChild(footer);
 
@@ -1090,14 +1148,18 @@ async function loadApprovedPlaceContributions(placeId) {
       getDocs(contributionsQuery),
       getDocs(repliesQuery)
     ]);
+    const contributions = contributionSnapshot.docs.map((contributionDoc) => ({
+      id: contributionDoc.id,
+      ...contributionDoc.data()
+    }));
+    const replies = replySnapshot.docs.map((replyDoc) => replyDoc.data());
+    const profiles = await loadPublicProfiles(
+      [...contributions, ...replies].map((entry) => entry.publicAuthorKey).filter(Boolean)
+    );
     renderApprovedPlaceContributions(
-      contributionSnapshot.docs.map((contributionDoc) => ({
-        id: contributionDoc.id,
-        ...contributionDoc.data()
-      })),
-      groupPublicPlaceContributionRepliesByContribution(
-        replySnapshot.docs.map((replyDoc) => replyDoc.data())
-      )
+      contributions,
+      groupPublicPlaceContributionRepliesByContribution(replies),
+      profiles
     );
     if (!els.contributionsEmpty.hidden) {
       els.contributionsEmpty.textContent = "No approved community comments or photos have been added yet. Approved community comments and photos will appear here after review.";
@@ -1226,29 +1288,34 @@ async function loadPlaceGallery(place) {
     const snapshot = await getDocs(collection(db, "communityPlaces", place.id, "photos"));
     const photos = orderPublicPhotos(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })), order);
     list.textContent = "";
-    photos.forEach((photo) => {
+    const title = cleanText(place.title) || "this place";
+    photos.forEach((photo, index) => {
       const item = document.createElement("li");
       const figure = document.createElement("figure");
-      const link = document.createElement("a");
-      link.href = photo.url;
-      link.target = "_blank";
-      link.rel = "noopener";
+      // A fixed 4:3 frame; the picture fills it without being stretched.
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "place-gallery__thumb";
+      open.setAttribute("aria-label", `Enlarge photograph ${index + 1} of ${photos.length}${photo.caption ? `: ${photo.caption}` : ""}`);
       const image = document.createElement("img");
       image.src = photo.url;
       image.loading = "lazy";
-      image.alt = photo.caption || `Photograph of ${cleanText(place.title) || "this place"}`;
-      if (photo.width && photo.height) {
-        image.width = photo.width;
-        image.height = photo.height;
-      }
-      link.appendChild(image);
+      image.decoding = "async";
+      image.alt = photo.caption || `Photograph of ${title}`;
+      open.appendChild(image);
+      open.addEventListener("click", () => openPhotoViewer(photos, index, title, open));
       const caption = document.createElement("figcaption");
-      if (photo.caption) caption.append(photo.caption);
+      if (photo.caption) {
+        const text = document.createElement("span");
+        text.className = "place-gallery__caption";
+        text.textContent = photo.caption;
+        caption.appendChild(text);
+      }
       const credit = document.createElement("span");
       credit.className = "place-gallery__credit";
       credit.textContent = [`Photograph: ${photo.credit}`, photo.rightsLabel].filter(Boolean).join(" · ");
       caption.appendChild(credit);
-      figure.append(link, caption);
+      figure.append(open, caption);
       item.appendChild(figure);
       list.appendChild(item);
     });
@@ -1256,6 +1323,58 @@ async function loadPlaceGallery(place) {
   } catch (err) {
     console.warn("Place photographs could not be loaded", err?.code || "");
   }
+}
+
+// The enlarged view: the whole photograph at its own proportions, with caption and credit.
+let photoViewer = null;
+function openPhotoViewer(photos, start, title, opener) {
+  if (!photoViewer) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "photo-viewer";
+    dialog.setAttribute("aria-label", "Photograph viewer");
+    dialog.innerHTML = `
+      <div class="photo-viewer__frame">
+        <button type="button" class="photo-viewer__close" aria-label="Close">×</button>
+        <button type="button" class="photo-viewer__nav photo-viewer__nav--prev" aria-label="Previous photograph">‹</button>
+        <figure class="photo-viewer__figure">
+          <img class="photo-viewer__image" alt="">
+          <figcaption class="photo-viewer__caption">
+            <span class="photo-viewer__text"></span>
+            <span class="photo-viewer__credit"></span>
+            <span class="photo-viewer__count"></span>
+          </figcaption>
+        </figure>
+        <button type="button" class="photo-viewer__nav photo-viewer__nav--next" aria-label="Next photograph">›</button>
+      </div>`;
+    document.body.appendChild(dialog);
+    photoViewer = { dialog, index: 0, photos: [], title: "", opener: null };
+    const show = (step) => {
+      const { photos: list } = photoViewer;
+      photoViewer.index = (photoViewer.index + step + list.length) % list.length;
+      const photo = list[photoViewer.index];
+      const image = dialog.querySelector(".photo-viewer__image");
+      image.src = photo.url;
+      image.alt = photo.caption || `Photograph of ${photoViewer.title}`;
+      dialog.querySelector(".photo-viewer__text").textContent = photo.caption;
+      dialog.querySelector(".photo-viewer__credit").textContent = [`Photograph: ${photo.credit}`, photo.rightsLabel].filter(Boolean).join(" · ");
+      dialog.querySelector(".photo-viewer__count").textContent = list.length > 1 ? `${photoViewer.index + 1} of ${list.length}` : "";
+      dialog.querySelectorAll(".photo-viewer__nav").forEach((button) => { button.hidden = list.length < 2; });
+    };
+    photoViewer.show = show;
+    dialog.querySelector(".photo-viewer__close").addEventListener("click", () => dialog.close());
+    dialog.querySelector(".photo-viewer__nav--prev").addEventListener("click", () => show(-1));
+    dialog.querySelector(".photo-viewer__nav--next").addEventListener("click", () => show(1));
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowLeft") show(-1);
+      if (event.key === "ArrowRight") show(1);
+    });
+    dialog.addEventListener("close", () => photoViewer.opener?.focus());
+  }
+  Object.assign(photoViewer, { photos, index: start, title, opener });
+  photoViewer.show(0);
+  photoViewer.dialog.showModal();
+  photoViewer.dialog.querySelector(".photo-viewer__close").focus();
 }
 
 async function loadPlace() {
@@ -1298,10 +1417,19 @@ function setupContributionForm() {
   els.contributionModalBackdrop?.addEventListener("click", handleContributionModalBackdropClick);
   els.contributionModal?.addEventListener("keydown", handleContributionModalKeydown);
   els.contributionForm?.addEventListener("submit", handleContributionSubmit);
+  document.getElementById("placeContributionSignOption")?.replaceWith(buildSignOption());
   els.contributionImageFile?.addEventListener("change", handleContributionImageFileChange);
 
-  onAuthStateChanged(auth, (user) => {
+  onAuthStateChanged(auth, async (user) => {
+    myProfile = null;
     setContributionEntryState(user);
+    if (!user) return;
+    try {
+      myProfile = await loadMyProfile();
+    } catch (error) {
+      console.warn("Profile not loaded", error?.code || "");
+    }
+    refreshSignOptions();
   });
 }
 
