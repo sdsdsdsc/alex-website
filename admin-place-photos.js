@@ -154,7 +154,8 @@ function renderSources(nominations, sources) {
 $("uploadForm")?.addEventListener("submit", (event) => {
   event.preventDefault();
   const file = $("uploadFile").files[0];
-  if (!file || !placeId) return;
+  const target = placeId;   // the place chosen now, even if the selector changes during the upload
+  if (!file || !target) return;
   if (file.size > 10 * 1024 * 1024) {
     say("The photograph must be at most 10 MB.");
     return;
@@ -163,7 +164,7 @@ $("uploadForm")?.addEventListener("submit", (event) => {
     const uploadId = crypto.randomUUID();
     await uploadBytes(ref(storage, `place-photo-uploads/${auth.currentUser.uid}/${uploadId}`), file, { contentType: file.type });
     await callService("/v1/admin/places:publish", {
-      placeId, uploadId, credit: $("uploadCredit").value, rightsStatus: $("uploadRights").value, caption: $("uploadCaption").value
+      placeId: target, uploadId, credit: $("uploadCredit").value, rightsStatus: $("uploadRights").value, caption: $("uploadCaption").value
     });
     event.target.reset();
   });

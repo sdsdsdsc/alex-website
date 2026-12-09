@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { STORAGE, PROJECT, addExif, admin, buildExif, drawDarkScreen, drawPhotograph, hasCollectorService, isolate, startSite } from "./collector-harness.mjs";
+import { STORAGE, PROJECT, SERVICE, addExif, admin, buildExif, drawDarkScreen, drawPhotograph, hasCollectorService, isolate, startSite } from "./collector-harness.mjs";
 import { getCollectorNominationId, getShortRecordId } from "../heritage-engine/collector-records.js";
 
 test.describe.configure({ mode: "serial" });
@@ -587,8 +587,16 @@ test("withdrawing permission removes every public copy and keeps the originals",
   const owner = await openAs(browser, OWNER, "my-nominations.html");
   owner.on("dialog", (dialog) => dialog.accept());
   const card = owner.locator(`[id="nomination-${id}"]`);
+  // The first removal request fails: the page says so and offers a retry.
+  let failures = 1;
+  await owner.route(`${SERVICE}/v1/places:withdraw`, (route) => (failures-- > 0
+    ? route.fulfill({ status: 503, contentType: "application/json", body: "{}" }) : route.fallback()));
   await card.getByRole("button", { name: "Withdraw permission" }).click();
+  await expect(card.locator(".my-nominations-photos")).toContainText("could not be removed yet");
+  expect(((await admin.get(`communityPlaces/${place.id}`)).photoOrder ?? []).length).toBe(2);
+  await card.getByRole("button", { name: "Remove public copies now" }).click();
   await expect(card.locator(".my-nominations-photos")).toContainText("You withdrew permission");
+  await expect(card.locator(".my-nominations-photos")).not.toContainText("could not be removed yet");
   await owner.context().close();
   // My nominations asked the service to remove the copies at once; no trigger is needed.
   await expect.poll(async () => ((await admin.get(`communityPlaces/${place.id}`)).photoOrder ?? []).length).toBe(0);

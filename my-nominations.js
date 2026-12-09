@@ -208,6 +208,17 @@ function renderNominations(records) {
   });
 }
 
+/** Asks the service to remove every public copy of this nomination's photographs. true when done. */
+async function removePublicCopies(record) {
+  try {
+    await callService("/v1/places:withdraw", { nominationId: record.id });
+    return true;
+  } catch (error) {
+    console.warn("Public copies were not removed yet", error?.status || "");
+    return false;
+  }
+}
+
 // Lets the contributor allow publication later, or withdraw it. Saving changes only the permission.
 function buildPhotoPermission(record) {
   const box = document.createElement("section");
@@ -224,17 +235,30 @@ function buildPhotoPermission(record) {
   status.setAttribute("aria-live", "polite");
   box.append(title, state);
 
+  // Permission is withdrawn, but removing the public copies did not finish: say so and offer a retry.
+  if (record.removalPending && photoPublicationState(record) === "withdrawn") {
+    const warning = document.createElement("p");
+    warning.className = "admin-warning-note";
+    warning.textContent = "Permission is withdrawn, but any public copies could not be removed yet. Please try again.";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "admin-button";
+    retry.textContent = "Remove public copies now";
+    retry.addEventListener("click", async () => {
+      retry.disabled = true;
+      record.removalPending = !(await removePublicCopies(record));
+      box.replaceWith(buildPhotoPermission(record));
+    });
+    box.append(warning, retry);
+  }
+
   const save = async (update, done) => {
     status.textContent = "Saving...";
     box.querySelectorAll("button").forEach((button) => { button.disabled = true; });
     try {
       await updateDoc(doc(db, "placeNominations", record.id), update);
-      if (update.photoPublication === "withdrawn") {
-        // Removes any public copies now. If this fails, the administrator's check removes them later.
-        await callService("/v1/places:withdraw", { nominationId: record.id })
-          .catch((error) => console.warn("Public copies will be removed later", error?.status || ""));
-      }
       Object.assign(record, update, { photoPublicationUpdatedAt: new Date() });
+      if (update.photoPublication === "withdrawn") record.removalPending = !(await removePublicCopies(record));
       status.textContent = done;
       box.replaceWith(buildPhotoPermission(record));
     } catch (error) {
