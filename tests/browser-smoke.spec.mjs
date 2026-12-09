@@ -1123,9 +1123,17 @@ test("validated official line and area geometries render with accessible meaning
     });
   });
 
+  // Fixed places, so the map's starting view does not depend on the live community records.
+  await mockFirestoreCollections(page, { communityPlaces: COMMUNITY_CATEGORY_FIXTURES });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/map.html", { waitUntil: "domcontentloaded" });
   const initialCommunityCount = await waitForCommunityMapReady(page);
+  // The fixed places arrive at once; let the map finish fitting them before recording its view.
+  await expect.poll(async () => {
+    const before = (await getRenderedMapState(page)).mapPaneTransform;
+    await page.waitForTimeout(400);
+    return before === (await getRenderedMapState(page)).mapPaneTransform;
+  }).toBe(true);
   const initialUrl = page.url();
   const initialMapState = await getRenderedMapState(page);
   await expect(page.locator(".community-map-pin")).toHaveCount(initialCommunityCount);
