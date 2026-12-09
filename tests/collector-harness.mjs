@@ -62,8 +62,9 @@ async function isolate(context, { servicePort, blocked }) {
     const leaflet = /^https:\/\/unpkg\.com\/leaflet@1\.9\.4\/dist\/(leaflet\.(?:js|css))$/.exec(url);
     if (leaflet) return cdn ? script(readFileSync(join(cdn, leaflet[1])), leaflet[1].endsWith("css") ? "text/css" : undefined) : route.continue();
     if (/tile\.openstreetmap\.org|arcgisonline|unpkg\.com\/leaflet@1\.9\.4\/dist\/images\//.test(url)) return process.env.COLLECTOR_REAL_TILES ? route.continue() : route.fulfill({ contentType: "image/png", body: TILE });
-    // Public place photographs: the real address, answered by the Storage emulator, without any sign-in.
-    if (url.startsWith(`https://firebasestorage.googleapis.com/v0/b/${PROJECT}.appspot.com/o/place-photos%2F`)) {
+    // Public place and profile photographs: the real address, answered by the Storage emulator, without any sign-in.
+    if (url.startsWith(`https://firebasestorage.googleapis.com/v0/b/${PROJECT}.appspot.com/o/place-photos%2F`)
+      || url.startsWith(`https://firebasestorage.googleapis.com/v0/b/${PROJECT}.appspot.com/o/public-profile-photos%2F`)) {
       const answer = await fetch(url.replace("https://firebasestorage.googleapis.com", `http://${STORAGE}`));
       return route.fulfill({ status: answer.status, contentType: answer.headers.get("content-type") || "image/jpeg", body: Buffer.from(await answer.arrayBuffer()) });
     }

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://firebasestorage.googleapis.com; connect-src 'self' https://firestore.googleapis.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://firebasestorage.googleapis.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; upgrade-insecure-requests">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="robots" content="noindex">
+  <title>My Profile | Alex's Photo Board</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="public-nav.js" defer></script>
+  <script type="module" src="my-profile.js?v=2026-12-09-hpr-06h-profiles" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#myProfileMain">Skip to my profile</a>
+  <header>
+    <h1><a href="index.html" class="home-link">📸 Alex's Photo Board</a></h1>
+    <div id="public-nav"></div>
+  </header>
+
+  <main id="myProfileMain" class="public-auth-page">
+    <section class="public-auth-hero" aria-labelledby="myProfileTitle">
+      <p class="public-auth-hero__kicker">Your public profile</p>
+      <h2 id="myProfileTitle">My Profile</h2>
+      <p>Choose the name and photograph people see next to your comments. Your profile stays private until you choose to show it.</p>
+    </section>
+
+    <section class="public-auth-layout" aria-label="My profile page">
+      <aside class="public-auth-note">
+        <h3>What is public</h3>
+        <p>Only your display name and your profile photograph, and only while <strong>Show my public profile</strong> is on.</p>
+        <h3>Never public</h3>
+        <p>Your email address, your account details, your Collector points and devices, and your nominations.</p>
+        <p>Photographs are made into a small square picture before they are saved. Camera and location details are removed.</p>
+        <div class="admin-actions">
+          <a href="public-auth.html">My account</a>
+          <a href="my-nominations.html">My nominations</a>
+          <a id="myProfileSignInLink" href="public-auth.html?next=my-profile.html">Sign in</a>
+        </div>
+      </aside>
+
+      <div class="public-auth-panels">
+        <section class="admin-card" id="myProfileSignedOut" aria-labelledby="myProfileSignedOutTitle">
+          <h3 id="myProfileSignedOutTitle">Sign in required</h3>
+          <p>Please sign in to set up your profile.</p>
+        </section>
+
+        <section class="admin-card profile-card" id="myProfileEditor" aria-labelledby="myProfilePreviewTitle" hidden>
+          <h3 id="myProfilePreviewTitle">How others see you</h3>
+          <div class="profile-preview" id="myProfilePreview" aria-live="polite"></div>
+
+          <form id="myProfileForm" class="profile-form" novalidate>
+            <div class="place-contribution-form__field">
+              <label for="profileDisplayName">Display name</label>
+              <input id="profileDisplayName" name="displayName" type="text" maxlength="60" autocomplete="nickname" aria-describedby="profileDisplayNameHelp">
+              <p id="profileDisplayNameHelp" class="profile-form__help">Up to 60 characters. Please don't use your email address.</p>
+            </div>
+
+            <fieldset class="profile-form__photo">
+              <legend>Profile photograph (optional)</legend>
+              <input id="profilePhoto" name="photo" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="profilePhotoHelp">
+              <p id="profilePhotoHelp" class="profile-form__help">JPEG, PNG or WebP, up to 10 MB. Only use a photograph you have the right to share.</p>
+              <button type="button" id="profileRemovePhoto" class="profile-form__secondary" hidden>Remove photograph</button>
+            </fieldset>
+
+            <label class="profile-form__toggle">
+              <input id="profileVisible" name="visible" type="checkbox">
+              <span>Show my public profile next to comments I choose to sign</span>
+            </label>
+
+            <div class="admin-actions">
+              <button type="submit" id="profileSave">Save profile</button>
+            </div>
+            <p id="myProfileStatus" class="profile-form__status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+
+        <section class="admin-card" id="myProfileRemove" aria-labelledby="myProfileRemoveTitle" hidden>
+          <h3 id="myProfileRemoveTitle">Remove my profile</h3>
+          <p>This removes your display name and photographs. Comments that showed your profile will show a neutral avatar instead. You can make a new profile later.</p>
+          <div class="admin-actions">
+            <button type="button" id="profileRemoveAll" class="profile-form__danger">Remove my profile</button>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -11,7 +11,7 @@ const tempEngineRoot = path.join(tempModuleRoot, "heritage-engine");
 
 await mkdir(tempEngineRoot, { recursive: true });
 
-for (const moduleName of ["validation", "place-contributions"]) {
+for (const moduleName of ["validation", "profiles", "place-contributions"]) {
   const sourcePath = path.join(workspaceRoot, "heritage-engine", `${moduleName}.js`);
   const targetPath = path.join(tempEngineRoot, `${moduleName}.mjs`);
   const source = await readFile(sourcePath, "utf8");
@@ -20,6 +20,7 @@ for (const moduleName of ["validation", "place-contributions"]) {
 }
 
 const placeContributions = await import(pathToFileURL(path.join(tempEngineRoot, "place-contributions.mjs")).href);
+const profiles = await import(pathToFileURL(path.join(tempEngineRoot, "profiles.mjs")).href);
 
 const {
   buildApproveContributionUpdate,
@@ -640,4 +641,65 @@ test("admin reject update payload can include reviewedByUid and reviewHistory", 
     adminNotes: "Missing permission evidence.",
     reviewHistory: [{ action: "rejected" }]
   });
+});
+
+const PROFILE_KEY = "AbCdEfGhIjKlMnOpQrStUv12";
+
+test("profiles: random keys, safe names and only this key's own photograph address", () => {
+  const keys = new Set(Array.from({ length: 200 }, () => profiles.createProfileKey()));
+  assert.equal(keys.size, 200);
+  keys.forEach((key) => assert.ok(profiles.isProfileKey(key), key));
+  assert.equal(profiles.validateProfileName("  Sam   Lee "), "");
+  assert.notEqual(profiles.validateProfileName(""), "");
+  assert.notEqual(profiles.validateProfileName("x".repeat(61)), "");
+  assert.notEqual(profiles.validateProfileName("sam@example.org"), "");
+  const url = `https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/public-profile-photos%2F${PROFILE_KEY}%2Fphoto.jpg?alt=media&token=abc-123`;
+  assert.ok(profiles.isPublicProfilePhotoUrl(url, PROFILE_KEY));
+  assert.ok(!profiles.isPublicProfilePhotoUrl(url, "ZyXwVuTsRqPoNmLkJiHgFe98"));
+  assert.ok(!profiles.isPublicProfilePhotoUrl("https://evil.example/x.jpg", PROFILE_KEY));
+  assert.ok(!profiles.isPublicProfilePhotoUrl(url.replace("public-profile-photos", "profile-photos"), PROFILE_KEY));
+  assert.equal(profiles.profileInitials("sam lee smith"), "SL");
+  assert.equal(profiles.profileInitials("李 小明"), "李小");
+  assert.equal(profiles.profileInitials(""), "");
+  assert.equal(profiles.validateProfilePhotoFile({ type: "image/gif", size: 10 }), "Use a JPEG, PNG or WebP photograph.");
+  assert.equal(profiles.validateProfilePhotoFile({ type: "image/png", size: 11 * 1024 * 1024 }), "That photograph is larger than 10 MB.");
+  assert.equal(profiles.validateProfilePhotoFile({ type: "image/jpeg", size: 1000 }), "");
+});
+
+test("profiles: the public card and what a page reads hold only a name and a photograph", () => {
+  const card = profiles.buildPublicProfile({ displayName: " Sam Lee ", photoUrl: "" }, PROFILE_KEY, "now");
+  assert.deepEqual(card, { displayName: "Sam Lee", updatedAt: "now" });
+  assert.throws(() => profiles.buildPublicProfile({ displayName: "Sam", photoUrl: "https://evil.example/x.jpg" }, PROFILE_KEY, "now"));
+  assert.deepEqual(
+    profiles.readPublicProfile({ displayName: "Sam", photoUrl: "https://evil.example/x.jpg", email: "a@b.org", uid: "u1" }, PROFILE_KEY),
+    { displayName: "Sam", photoUrl: "" }
+  );
+  assert.equal(profiles.readPublicProfile({ displayName: "a@b.org" }, PROFILE_KEY), null);
+  assert.equal(profiles.readPublicProfile({ displayName: "Sam" }, "bad"), null);
+  assert.deepEqual(profiles.buildUserProfile({ publicKey: PROFILE_KEY }, "now"),
+    { publicKey: PROFILE_KEY, displayName: "", visible: false, hasPhoto: false, updatedAt: "now" });
+  assert.throws(() => profiles.buildUserProfile({ publicKey: PROFILE_KEY, visible: true }, "now"));
+});
+
+test("comments and replies keep the author's public key through approval, and only a valid one", () => {
+  const created = buildPlaceContributionCreatePayload({
+    placeId: "old-hall", submittedByUid: "u1", contributionText: "Hello", publicAuthorKey: PROFILE_KEY
+  }, { createdAt: "t", updatedAt: "t" });
+  assert.equal(created.publicAuthorKey, PROFILE_KEY);
+  assert.equal(buildPublicPlaceContributionPayload({ ...created, contributionStatus: "approved" }).publicAuthorKey, PROFILE_KEY);
+  assert.equal(buildPublicPlaceContributionPayload({ ...created, contributionStatus: "approved" }).submittedByUid, undefined);
+  assert.equal("publicAuthorKey" in buildPlaceContributionCreatePayload({
+    placeId: "old-hall", submittedByUid: "u1", contributionText: "Hello"
+  }, { createdAt: "t", updatedAt: "t" }), false);
+  assert.throws(() => buildPlaceContributionCreatePayload({
+    placeId: "old-hall", submittedByUid: "u1", contributionText: "Hello", publicAuthorKey: "u1"
+  }, { createdAt: "t", updatedAt: "t" }));
+  const reply = buildPlaceContributionReplyCreatePayload({
+    placeId: "old-hall", contributionId: "c1", replyText: "Hi", submittedByUid: "u1", publicAuthorKey: PROFILE_KEY
+  }, { submittedAt: "t" });
+  assert.equal(buildApproveContributionReplyPayload(reply, { approvedAt: "t2" }).publicAuthorKey, PROFILE_KEY);
+  const anonymous = buildPlaceContributionReplyCreatePayload({
+    placeId: "old-hall", contributionId: "c1", replyText: "Hi", submittedByUid: "u1"
+  }, { submittedAt: "t" });
+  assert.equal("publicAuthorKey" in buildApproveContributionReplyPayload(anonymous, { approvedAt: "t2" }), false);
 });

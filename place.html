@@ -7,11 +7,11 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Community Place Record | Alex's Photo Board</title>
   <script id="place-jsonld" type="application/ld+json">{}</script>
-  <link rel="stylesheet" href="style.css?v=2026-07-11-13c-13d-image-promotion-replies">
+  <link rel="stylesheet" href="style.css?v=2026-12-09-hpr-06h-profiles">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous" referrerpolicy="strict-origin-when-cross-origin" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous" referrerpolicy="strict-origin-when-cross-origin"></script>
   <script type="module" src="public-nav.js" defer></script>
-  <script type="module" src="place.js?v=2026-08-17-community-publication-state" defer></script>
+  <script type="module" src="place.js?v=2026-12-09-hpr-06h-profiles" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#placeRecordMain">Skip to record</a>
@@ -133,7 +133,7 @@
           </div>
 
           <section class="place-comments-callout" aria-labelledby="placeContributionCount">
-            <div class="place-comments-callout__avatar" aria-hidden="true">◎</div>
+            <div class="place-comments-callout__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H6l-3 3v-5.5A8 8 0 1 1 21 12z"/><path d="M8 11h8M8 15h5"/></svg></div>
             <div class="place-comments-callout__body">
               <p id="placeContributionCount" class="place-comments-callout__count">Loading approved community contributions...</p>
               <p id="placeContributionSummary" class="place-comments-callout__summary">Community comments and photos approved for this place will appear here.</p>
@@ -245,6 +245,8 @@
             <input id="placeContributionImagePermissionConfirmed" name="imagePermissionConfirmed" type="checkbox" />
             <span>I confirm that any linked or uploaded image is my own work, shared with permission, or provided as a review-only public web reference.</span>
           </label>
+
+          <div id="placeContributionSignOption"></div>
 
           <div class="place-contribution-form__actions">
             <button id="placeContributionSubmitButton" type="submit">Submit for review</button>

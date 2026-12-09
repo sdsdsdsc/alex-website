@@ -121,6 +121,36 @@ service firebase.storage {
       allow create, update: if isCollectorPhotoOwner(uid) && isAllowedCollectorCopy(uid, photoId, fileName);
     }
 
+    // ---- Profile photographs (HPR #06H) ----
+    // The page re-draws every photograph as a small square JPEG (no camera or location data) before
+    // it is stored. The private copy stays with the owner; the public copy exists only while the
+    // owner shows their profile, under the random public key (no account ID in the address).
+    function isProfilePhotoUpload() {
+      return !request.auth.token.get('collectorService', false)
+        && !request.auth.token.get('placesService', false)
+        && request.resource.contentType == 'image/jpeg'
+        && request.resource.size > 0
+        && request.resource.size <= 200 * 1024;
+    }
+
+    function ownsProfileKey(key) {
+      return isSignedIn()
+        && key.matches('^[A-Za-z0-9_-]{24}$')
+        && firestore.get(/databases/(default)/documents/profileKeys/$(key)).data.uid == request.auth.uid;
+    }
+
+    match /profile-photos/{uid}/photo.jpg {
+      allow get: if isSignedIn() && request.auth.uid == uid || isAdmin();
+      allow create, update: if isSignedIn() && request.auth.uid == uid && isProfilePhotoUpload();
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    match /public-profile-photos/{key}/photo.jpg {
+      allow get: if true;
+      allow create, update: if ownsProfileKey(key) && isProfilePhotoUpload();
+      allow delete: if ownsProfileKey(key) || isAdmin();
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

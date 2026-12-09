@@ -3,6 +3,7 @@ import {
   isHttpsUrl,
   isValidEmail
 } from "./validation.js";
+import { isProfileKey } from "./profiles.js";
 
 const PLACE_CONTRIBUTION_STATUSES = Object.freeze([
   "submitted",
@@ -35,7 +36,8 @@ const PUBLIC_PLACE_CONTRIBUTION_FIELDS = Object.freeze([
   "contributionStatus",
   "createdAt",
   "updatedAt",
-  "reviewedAt"
+  "reviewedAt",
+  "publicAuthorKey"
 ]);
 const PUBLIC_PLACE_CONTRIBUTION_REPLY_FIELDS = Object.freeze([
   "placeId",
@@ -44,7 +46,8 @@ const PUBLIC_PLACE_CONTRIBUTION_REPLY_FIELDS = Object.freeze([
   "replyStatus",
   "submittedAt",
   "approvedAt",
-  "publicSafe"
+  "publicSafe",
+  "publicAuthorKey"
 ]);
 const PUBLIC_PLACE_IMAGE_PROMOTION_FIELDS = Object.freeze([
   "imageUrl",
@@ -245,6 +248,13 @@ function addUploadedContributionImageMetadata(payload, values = {}, normalized =
   payload.imageUploadVisibility = CONTRIBUTION_IMAGE_UPLOAD_VISIBILITY;
 }
 
+/** Only when the author chose to show their public profile with this comment or reply. */
+function addPublicAuthorKey(payload, key) {
+  if (key === undefined || key === null || key === "") return;
+  if (!isProfileKey(key)) throw new Error("Invalid public profile key.");
+  payload.publicAuthorKey = key;
+}
+
 function buildPlaceContributionCreatePayload(values = {}, timestamps = {}) {
   const errors = getPlaceContributionValidationErrors(values);
   if (errors.length > 0) {
@@ -280,6 +290,7 @@ function buildPlaceContributionCreatePayload(values = {}, timestamps = {}) {
 
   addOptionalText(payload, "submitterEmail", normalized.submitterEmail);
   addOptionalText(payload, "submitterDisplayName", normalized.submitterDisplayName);
+  addPublicAuthorKey(payload, values.publicAuthorKey);
 
   if (timestamps.createdAt !== undefined) {
     payload.createdAt = timestamps.createdAt;
@@ -397,6 +408,7 @@ function buildPlaceContributionReplyCreatePayload(values = {}, timestamps = {}) 
   };
 
   addOptionalText(payload, "submittedByDisplayName", normalized.submittedByDisplayName);
+  addPublicAuthorKey(payload, values.publicAuthorKey);
 
   return payload;
 }
@@ -423,7 +435,7 @@ function buildApproveContributionReplyPayload(record = {}, timestamps = {}) {
     throw new Error("Approved timestamp is required.");
   }
 
-  return {
+  const payload = {
     placeId: normalized.placeId,
     contributionId: normalized.contributionId,
     replyText: normalized.replyText,
@@ -432,6 +444,8 @@ function buildApproveContributionReplyPayload(record = {}, timestamps = {}) {
     approvedAt: timestamps.approvedAt,
     publicSafe: true
   };
+  addPublicAuthorKey(payload, record.publicAuthorKey);
+  return payload;
 }
 
 function buildRejectContributionReplyUpdate(values = {}, timestamps = {}) {

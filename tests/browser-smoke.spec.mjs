@@ -136,6 +136,8 @@ async function mockFirestoreCollections(page, collections = {}) {
     }
     export function serverTimestamp() { return { seconds: 0, nanoseconds: 0 }; }
     export async function addDoc() { throw new Error("Unexpected fixture write"); }
+    export async function deleteDoc() { throw new Error("Unexpected fixture write"); }
+    export function writeBatch() { throw new Error("Unexpected fixture write"); }
   `;
 
   await page.route(/firebase-firestore\.js(?:\?.*)?$/, (route) => route.fulfill({

@@ -4067,17 +4067,16 @@ footer {
   border-top: 14px solid #e0a619;
 }
 
-.place-comments-callout__avatar {
+/* A system notice icon: a rounded square, so it is never mistaken for a person. */
+.place-comments-callout__icon {
   display: grid;
   place-items: center;
-  width: 72px;
-  height: 72px;
-  border-radius: 50%;
-  background: #f6f1e4;
-  border: 3px solid rgba(60, 49, 12, 0.2);
-  color: #2a2a2a;
-  font-size: 2rem;
-  font-weight: 800;
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  background: #fff8e4;
+  border: 2px solid rgba(60, 49, 12, 0.22);
+  color: #5a4300;
 }
 
 .place-comments-callout__count {
@@ -4153,7 +4152,7 @@ footer {
 .place-contribution-modal {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 2100; /* above the sticky site header (2000), so the close button is never covered */
   display: grid;
   place-items: center;
   padding: 28px 20px;
@@ -4406,18 +4405,58 @@ footer {
   align-items: center;
 }
 
-.place-contribution-card__avatar {
+/* A person: always a circle of the same size, with a photograph, initials or a neutral figure. */
+.user-avatar {
+  box-sizing: border-box;
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
-  background: #f0f3f2;
+  overflow: hidden;
+  background: #dfeae6;
   border: 1px solid #cad6d2;
   color: #36524a;
-  font-size: 1.1rem;
-  font-weight: 900;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
 }
+.user-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.user-avatar--anonymous { background: #eef1f0; color: #8aa19a; }
+.user-avatar--small { width: 28px; height: 28px; font-size: 0.72rem; }
+.user-avatar--large { width: 96px; height: 96px; font-size: 2rem; }
+
+/* Replies signed with a public profile */
+.place-contribution-card__reply-author { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.35rem; font-weight: 700; color: #24413a; }
+
+/* "Show my public profile with this" on comment and reply forms */
+.profile-sign-option { margin: 0.6rem 0; }
+.profile-sign-option input:disabled + span { opacity: 0.6; }
+.profile-sign-option__hint { margin: 0.25rem 0 0; font-size: 0.85rem; font-weight: 400; line-height: 1.4; color: #52645f; }
+.profile-sign-option__hint:empty { display: none; }
+
+/* My Profile */
+.profile-preview { margin: 0.5rem 0 1.25rem; }
+.profile-preview__card { display: flex; align-items: center; gap: 1rem; padding: 1rem; border: 1px solid #d6e0dc; border-radius: 10px; background: #f7faf9; }
+.profile-preview__name { margin: 0 0 0.25rem; font-size: 1.15rem; font-weight: 800; color: #24413a; overflow-wrap: anywhere; }
+.profile-preview__note { margin: 0; font-size: 0.9rem; color: #52645f; }
+.profile-form { display: grid; gap: 1rem; min-width: 0; }
+#myProfileEditor, #myProfileRemove { min-width: 0; }
+.profile-form input[type="text"] { box-sizing: border-box; width: 100%; max-width: 100%; }
+.profile-form__photo { min-width: 0; }
+.profile-form__help { margin: 0.25rem 0 0; font-size: 0.85rem; color: #52645f; }
+.profile-form__photo { margin: 0; padding: 0.75rem 1rem 1rem; border: 1px solid #d6e0dc; border-radius: 8px; }
+.profile-form__photo legend { font-weight: 700; padding: 0 0.25rem; }
+.profile-form__photo input[type="file"] { box-sizing: border-box; width: 100%; max-width: 100%; }
+.profile-form__toggle { display: flex; gap: 0.6rem; align-items: flex-start; font-weight: 700; }
+.profile-form__toggle input { width: 1.2rem; height: 1.2rem; margin-top: 0.15rem; flex: 0 0 auto; }
+.profile-form__secondary, .profile-form__danger { margin-top: 0.6rem; }
+.profile-form__danger { background: #9b2c2c; border-color: #9b2c2c; color: #fff; }
+.profile-form__status { margin: 0; min-height: 1.2em; }
+.profile-form__status--error { color: #9b2c2c; font-weight: 700; }
+.profile-form__status--success { color: #1f6b45; font-weight: 700; }
+@media (max-width: 480px) { .profile-preview__card { flex-direction: column; text-align: center; } }
 
 .place-contribution-card__identity {
   min-width: 0;
@@ -4564,6 +4603,11 @@ footer {
   gap: 10px;
 }
 
+/* Visitors who are not signed in see only the sign-in link, not the reply box. */
+.place-contribution-reply-entry__signed-in[hidden] {
+  display: none;
+}
+
 .place-contribution-reply-entry__label {
   display: grid;
   gap: 7px;
@@ -4701,10 +4745,9 @@ footer {
     padding-left: 0;
   }
 
-  .place-comments-callout__avatar {
-    width: 64px;
-    height: 64px;
-    font-size: 1.8rem;
+  .place-comments-callout__icon {
+    width: 56px;
+    height: 56px;
   }
 
   .place-comments-callout__button {
@@ -4801,6 +4844,7 @@ body.place-contribution-modal-open {
 
 .public-auth-hero,
 .public-auth-layout {
+  box-sizing: border-box; /* the padding stays inside the width, so medium windows never scroll sideways */
   width: min(1100px, 100%);
   margin: 0 auto;
 }
@@ -4852,6 +4896,8 @@ body.place-contribution-modal-open {
 }
 
 .public-auth-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 24px;
   background: #fff4d7;
   border-top: 5px solid #fcbf49;
@@ -4882,6 +4928,7 @@ body.place-contribution-modal-open {
 }
 
 .public-auth-panels .admin-card {
+  box-sizing: border-box;
   width: 100%;
 }
 
@@ -6075,11 +6122,40 @@ body.place-contribution-modal-open {
 .my-nominations-photos__form { display: grid; gap: 0.6rem; max-width: 34rem; }
 .my-nominations-photos__form label:not(.public-auth-checkbox) { display: grid; gap: 0.25rem; font-weight: 600; }
 .my-nominations-photos__status { min-height: 1.2em; margin: 0.4rem 0 0; }
-.place-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.9rem; margin: 0; padding: 0; list-style: none; }
-.place-gallery figure { margin: 0; }
-.place-gallery img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #eee; }
-.place-gallery figcaption { font-size: 0.85rem; margin-top: 0.3rem; }
+.place-gallery-section { margin: 1.25rem 0; }
+.place-gallery-section h4 { margin: 0 0 0.6rem; }
+/* Compact grid: 3 across on desktop, 2 on tablets and phones. */
+.place-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.place-gallery figure { margin: 0; min-width: 0; }
+.place-gallery__thumb {
+  display: block; width: 100%; aspect-ratio: 4 / 3; padding: 0; border: 0; border-radius: 6px; overflow: hidden;
+  background: #e9e6df; cursor: zoom-in;
+}
+.place-gallery__thumb img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
+.place-gallery__thumb:hover img { transform: scale(1.03); }
+.place-gallery__thumb:focus-visible { outline: 3px solid #1f6f8b; outline-offset: 2px; }
+.place-gallery figcaption { font-size: 0.82rem; line-height: 1.35; margin-top: 0.35rem; overflow-wrap: anywhere; }
+.place-gallery__caption { display: block; font-weight: 600; }
 .place-gallery__credit { display: block; opacity: 0.75; }
+@media (max-width: 900px) { .place-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 360px) { .place-gallery { grid-template-columns: 1fr; } }
+.photo-viewer { width: min(96vw, 1100px); max-width: none; max-height: 96vh; padding: 0; border: 0; border-radius: 8px; background: #111; color: #f2f2f2; }
+.photo-viewer::backdrop { background: rgba(0, 0, 0, 0.8); }
+.photo-viewer__frame { position: relative; display: flex; align-items: center; justify-content: center; padding: 2.5rem 3rem 1rem; }
+.photo-viewer__figure { margin: 0; display: flex; flex-direction: column; align-items: center; min-width: 0; }
+/* The whole photograph at its own proportions, as large as the screen allows. */
+.photo-viewer__image { display: block; max-width: 100%; max-height: calc(96vh - 9rem); width: auto; height: auto; object-fit: contain; }
+.photo-viewer__caption { margin-top: 0.6rem; text-align: center; font-size: 0.9rem; }
+.photo-viewer__caption span { display: block; }
+.photo-viewer__text { font-weight: 600; }
+.photo-viewer__credit, .photo-viewer__count { opacity: 0.75; }
+.photo-viewer__close, .photo-viewer__nav { position: absolute; border: 0; background: rgba(255, 255, 255, 0.14); color: #fff; cursor: pointer; border-radius: 999px; }
+.photo-viewer__close { top: 0.5rem; right: 0.5rem; width: 2.25rem; height: 2.25rem; font-size: 1.4rem; line-height: 1; }
+.photo-viewer__nav { top: 50%; transform: translateY(-50%); width: 2.4rem; height: 2.4rem; font-size: 1.6rem; line-height: 1; }
+.photo-viewer__nav--prev { left: 0.4rem; }
+.photo-viewer__nav--next { right: 0.4rem; }
+.photo-viewer__close:focus-visible, .photo-viewer__nav:focus-visible { outline: 2px solid #fff; }
+@media (max-width: 600px) { .photo-viewer__frame { padding: 2.75rem 0.5rem 3.5rem; } .photo-viewer__nav { top: auto; bottom: 0.5rem; transform: none; } }
 .admin-list { display: grid; gap: 0.75rem; }
 .admin-list__item { padding: 0.75rem 1rem; border: 1px solid rgba(0, 0, 0, 0.12); border-radius: 8px; }
 .admin-device-list { margin: 0.4rem 0; padding-left: 1.2rem; }

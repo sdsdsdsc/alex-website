@@ -573,6 +573,22 @@ test("the contributor allows publication later, and the administrator publishes 
   await expect(view.locator("#placeImageCredit")).toContainText("O. Owner");
   await expect(view.locator("#placeGalleryList img")).toHaveCount(2);
   await expect.poll(() => view.locator("#placeGalleryList img").first().evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+  // Thumbnails sit in 4:3 frames without stretching; the viewer shows the whole photograph.
+  const frame = await view.locator(".place-gallery__thumb").first().boundingBox();
+  expect(Math.abs(frame.width / frame.height - 4 / 3)).toBeLessThan(0.02);
+  expect(await view.locator("#placeGalleryList img").first().evaluate((image) => getComputedStyle(image).objectFit)).toBe("cover");
+  await view.locator(".place-gallery__thumb").first().click();
+  const viewer = view.locator(".photo-viewer");
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator(".photo-viewer__credit")).toContainText("Photograph:");
+  await expect(viewer.locator(".photo-viewer__count")).toHaveText("1 of 2");
+  await expect.poll(() => viewer.locator(".photo-viewer__image").evaluate((image) => image.complete && image.naturalWidth)).toBeGreaterThan(0);
+  const shown = await viewer.locator(".photo-viewer__image").evaluate((image) => ({ ratio: image.clientWidth / image.clientHeight, natural: image.naturalWidth / image.naturalHeight }));
+  expect(Math.abs(shown.ratio - shown.natural)).toBeLessThan(0.02);
+  await view.keyboard.press("ArrowRight");
+  await expect(viewer.locator(".photo-viewer__count")).toHaveText("2 of 2");
+  await view.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
   await shoot(view, "13-public-gallery", { fullPage: true });
   await view.goto(`${site.origin}/search.html`);
   await expect(view.locator(".community-result-card", { hasText: "Test Old Gate" }).locator("img")).toHaveAttribute("src", published.coverPhoto.url);
@@ -733,9 +749,200 @@ test("the administrator approves, suspends and restores Collector access, and ev
   await page.context().close();
 });
 
+// ---- User profiles ----
+
+const PROFILE_NAME = "Test Walker";
+const PRIVATE_COMMENT_FIELDS = ["submittedByUid", "submitterEmail", "submitterDisplayName", "imagePermissionConfirmed"];
+
+/** As the administrator's review page does: approve, and remove the private fields. */
+async function approveComment(id) {
+  const record = await admin.get(`placeContributions/${id}`);
+  for (const field of PRIVATE_COMMENT_FIELDS) delete record[field];
+  await admin.set(`placeContributions/${id}`, { ...record, contributionStatus: "approved" });
+}
+
+async function openPlaceAsVisitor(browser, placeId) {
+  const visitor = await browser.newContext();
+  await isolate(visitor, { servicePort, blocked });
+  const view = await visitor.newPage();
+  watch(view);
+  await view.goto(`${site.origin}/place.html?id=${placeId}&section=comments-photos`);
+  await expect(view.locator("#placeContributionsList .place-contribution-card")).toHaveCount(2);
+  return view;
+}
+
+test("My Profile: private by default, photographs cleaned, shown only when the owner chooses", async ({ browser }) => {
+  const page = await openAs(browser, OWNER, "my-profile.html");
+  await expect(page.locator("#myProfileEditor")).toBeVisible();
+  await expect(page.locator("#profileVisible")).not.toBeChecked();
+  await expect(page.locator(".profile-preview__name")).toHaveText("Approved community contributor");
+  await expect(page.locator("#myProfileRemove")).toBeHidden();
+  // An email address is refused as a display name.
+  await page.fill("#profileDisplayName", `${OWNER}@example.org`);
+  await page.click("#profileSave");
+  await expect(page.locator("#myProfileStatus")).toContainText("email address");
+  expect(await admin.get(`userProfiles/${OWNER}`)).toBe(null);
+  // A photograph with camera and location details, saved while the profile is still private.
+  const picture = await drawPhotograph(page, { seed: 31, label: "Profile" });
+  const withGps = addExif(picture, { make: "SONY", model: "ILCE-6400", local: "2026-11-28T09:00:00", lat: 27.62, lng: 113.85 });
+  await page.fill("#profileDisplayName", PROFILE_NAME);
+  await page.setInputFiles("#profilePhoto", { name: "me.jpg", mimeType: "image/jpeg", buffer: withGps });
+  await expect(page.locator("#myProfileStatus")).toContainText("Photograph ready");
+  await expect(page.locator(".profile-preview .user-avatar img")).toHaveCount(1);
+  await page.click("#profileSave");
+  await expect(page.locator("#myProfileStatus")).toHaveText("Saved. Your profile is private.");
+  const saved = await admin.get(`userProfiles/${OWNER}`);
+  expect(saved).toMatchObject({ displayName: PROFILE_NAME, visible: false, hasPhoto: true });
+  expect(await admin.get(`publicProfiles/${saved.publicKey}`)).toBe(null);
+  expect(await admin.file(`public-profile-photos/${saved.publicKey}/photo.jpg`)).toBe(null);
+  const stored = await admin.file(`profile-photos/${OWNER}/photo.jpg`);
+  expect(stored.length).toBeLessThanOrEqual(200 * 1024);
+  expect(stored.includes(Buffer.from("Exif"))).toBe(false);
+  expect(stored.includes(Buffer.from("SONY"))).toBe(false);
+  // Now shown: the public card holds only a name and the photograph's address under the random key.
+  await page.check("#profileVisible");
+  await page.click("#profileSave");
+  await expect(page.locator("#myProfileStatus")).toHaveText("Saved. Your profile is public.");
+  const card = await admin.get(`publicProfiles/${saved.publicKey}`);
+  expect(Object.keys(card).sort()).toEqual(["displayName", "photoUrl", "updatedAt"]);
+  expect(card.displayName).toBe(PROFILE_NAME);
+  expect(card.photoUrl).toContain(`public-profile-photos%2F${saved.publicKey}%2Fphoto.jpg`);
+  expect(JSON.stringify(card)).not.toContain(OWNER);
+  expect(saved.publicKey).not.toContain(OWNER);
+  const publicCopy = await admin.file(`public-profile-photos/${saved.publicKey}/photo.jpg`);
+  expect(publicCopy.includes(Buffer.from("Exif"))).toBe(false);
+  // The square picture: 256 by 256 pixels.
+  const size = await page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }));
+    return [bitmap.width, bitmap.height];
+  }, [...publicCopy]);
+  expect(size).toEqual([256, 256]);
+  // Files that are not photographs are refused before anything is saved.
+  await page.setInputFiles("#profilePhoto", { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+  await expect(page.locator("#myProfileStatus")).toContainText("JPEG, PNG or WebP");
+  await page.reload();
+  await expect(page.locator("#profileVisible")).toBeChecked();
+  await expect(page.locator(".profile-preview__name")).toHaveText(PROFILE_NAME);
+  await shoot(page, "20-my-profile");
+  await page.context().close();
+});
+
+test("comments show the public profile only when the author signs them, and never private details", async ({ browser }) => {
+  const [place] = await admin.list("communityPlaces");
+  const owner = await openAs(browser, OWNER, `place.html?id=${place.id}&section=comments-photos`);
+  const { publicKey } = await admin.get(`userProfiles/${OWNER}`);
+  for (const [index, [text, sign]] of [["A signed comment about the gate.", true], ["An unsigned comment about the gate.", false]].entries()) {
+    await owner.click("#placeContributionEntryButton");
+    await expect(owner.locator("#placeContributionForm")).toBeVisible();
+    const option = owner.locator("#placeContributionForm .profile-sign-option input");
+    await expect(option).toBeEnabled();
+    await expect(option).not.toBeChecked();
+    await expect(owner.locator("#placeContributionForm .profile-sign-option")).toContainText(PROFILE_NAME);
+    if (sign) await option.check();
+    await owner.fill("#placeContributionText", text);
+    await owner.click("#placeContributionSubmitButton");
+    await expect.poll(async () => (await admin.list("placeContributions")).length).toBe(index + 1);
+    await owner.click("#placeContributionModalClose");
+    await expect(owner.locator("#placeContributionForm")).toBeHidden();
+  }
+  await owner.context().close();
+  const comments = await admin.list("placeContributions");
+  expect(comments.find((c) => c.contributionText.startsWith("A signed")).publicAuthorKey).toBe(publicKey);
+  expect("publicAuthorKey" in comments.find((c) => c.contributionText.startsWith("An unsigned"))).toBe(false);
+  for (const { id } of comments) await approveComment(id);
+
+  // A signed reply to the signed comment, approved as the review page does it (only public fields kept).
+  const replier = await openAs(browser, OWNER, `place.html?id=${place.id}&section=comments-photos`);
+  const target = replier.locator(".place-contribution-card", { hasText: "A signed comment" });
+  await target.locator('textarea[name="replyText"]').fill("A signed reply.");
+  await target.locator('.profile-sign-option input').check();
+  await target.getByRole("button", { name: "Submit reply" }).click();
+  await expect.poll(async () => (await admin.list("placeContributionReplies")).length).toBe(1);
+  await replier.context().close();
+  const [submittedReply] = await admin.list("placeContributionReplies");
+  expect(submittedReply.publicAuthorKey).toBe(publicKey);
+  const { placeId, contributionId, replyText, submittedAt } = submittedReply;
+  await admin.set(`placeContributionReplies/${submittedReply.id}`, {
+    placeId, contributionId, replyText, submittedAt, replyStatus: "approved", approvedAt: submittedAt, publicSafe: true, publicAuthorKey: publicKey
+  });
+
+  const view = await openPlaceAsVisitor(browser, place.id);
+  const signed = view.locator(".place-contribution-card", { hasText: "A signed comment" });
+  const unsigned = view.locator(".place-contribution-card", { hasText: "An unsigned comment" });
+  await expect(signed.locator(".place-contribution-card__name")).toHaveText(PROFILE_NAME);
+  await expect(signed.locator(".place-contribution-card__header .user-avatar img")).toHaveCount(1);
+  await expect(signed.locator(".place-contribution-card__reply-author")).toHaveText(PROFILE_NAME);
+  await expect(signed.locator(".place-contribution-card__reply-author .user-avatar--small img")).toHaveCount(1);
+  await expect.poll(() => signed.locator(".place-contribution-card__header .user-avatar img").evaluate((image) => image.complete && image.naturalWidth)).toBeGreaterThan(0);
+  await expect(unsigned.locator(".place-contribution-card__name")).toHaveText("Approved community contributor");
+  await expect(unsigned.locator(".user-avatar--anonymous")).toHaveCount(1);
+  // A visitor sees a sign-in link, not a reply box.
+  await expect(view.locator(".place-contribution-reply-entry__signed-in").first()).toBeHidden();
+  await expect(view.locator(".place-contribution-reply-entry__signed-out").first()).toBeVisible();
+  // Avatars are circles of one size; the notice icon is a square.
+  const shapes = await view.evaluate(() => ({
+    avatars: [...document.querySelectorAll(".place-contribution-card__header .user-avatar")].map((a) => [a.offsetWidth, a.offsetHeight, getComputedStyle(a).borderRadius]),
+    notice: getComputedStyle(document.querySelector(".place-comments-callout__icon")).borderRadius
+  }));
+  shapes.avatars.forEach(([w, h, radius]) => { expect([w, h]).toEqual([48, 48]); expect(radius).toBe("50%"); });
+  expect(shapes.notice).not.toBe("50%");
+  const html = await view.content();
+  for (const secret of [OWNER, `${OWNER}@example.org`, "example.org"]) expect(html).not.toContain(secret);
+  await shoot(view, "21-place-comments-signed", { fullPage: true });
+  await view.setViewportSize({ width: 390, height: 844 });
+  await signed.scrollIntoViewIfNeeded();
+  expect(await view.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await shoot(view, "22-phone-place-comments", { fullPage: true });
+  await view.context().close();
+
+  // Hidden: every comment goes back to the neutral avatar, and the public photograph is gone.
+  const page = await openAs(browser, OWNER, "my-profile.html");
+  await expect(page.locator("#profileVisible")).toBeChecked();
+  await page.uncheck("#profileVisible");
+  await page.click("#profileSave");
+  await expect(page.locator("#myProfileStatus")).toHaveText("Saved. Your profile is private.");
+  expect(await admin.get(`publicProfiles/${publicKey}`)).toBe(null);
+  expect(await admin.file(`public-profile-photos/${publicKey}/photo.jpg`)).toBe(null);
+  const hidden = await openPlaceAsVisitor(browser, place.id);
+  await expect(hidden.locator(".place-contribution-card__header .user-avatar--anonymous")).toHaveCount(2);
+  await expect(hidden.locator(".place-contribution-card__reply-author")).toHaveCount(0);
+  await expect(hidden.locator("#placeContributionsList")).not.toContainText(PROFILE_NAME);
+  await hidden.context().close();
+
+  // Removed: the profile and both photographs go; the old key stays reserved for this account.
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.click("#profileRemoveAll");
+  await expect(page.locator("#myProfileStatus")).toHaveText("Your profile was removed.");
+  expect(await admin.get(`userProfiles/${OWNER}`)).toBe(null);
+  expect(await admin.file(`profile-photos/${OWNER}/photo.jpg`)).toBe(null);
+  expect(await admin.get(`profileKeys/${publicKey}`)).toEqual({ uid: OWNER });
+  await page.context().close();
+});
+
+test("another account cannot see or change someone else's profile", async ({ browser }) => {
+  const page = await openAs(browser, OTHER, "my-profile.html");
+  await expect(page.locator("#profileVisible")).not.toBeChecked();
+  await expect(page.locator("#profileDisplayName")).toHaveValue("");
+  const attempts = await page.evaluate(async (owner) => {
+    const { getFirestore, doc, getDoc, setDoc } = await import("https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js");
+    const { getApp } = await import("https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js");
+    const db = getFirestore(getApp());
+    const results = [];
+    for (const attempt of [
+      () => getDoc(doc(db, "userProfiles", owner)),
+      () => setDoc(doc(db, "userProfiles", owner), { displayName: "x" })
+    ]) {
+      try { await attempt(); results.push("allowed"); } catch (error) { results.push(error.code); }
+    }
+    return results;
+  }, OWNER);
+  expect(attempts).toEqual(["permission-denied", "permission-denied"]);
+  await page.context().close();
+});
+
 test("the pages fit a phone", async ({ browser }) => {
   const page = await openAs(browser, OWNER, "collector.html", { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-  for (const [name, path] of [["overview", "collector.html"], ["record", `collector.html#records/${RECORDS[1].id}`], ["match", "collector.html#match"], ["devices", "my-devices.html"], ["nomination", `nominate-place.html?collectorRecord=${RECORDS[1].id}`]]) {
+  for (const [name, path] of [["overview", "collector.html"], ["record", `collector.html#records/${RECORDS[1].id}`], ["match", "collector.html#match"], ["devices", "my-devices.html"], ["nomination", `nominate-place.html?collectorRecord=${RECORDS[1].id}`], ["profile", "my-profile.html"]]) {
     await page.goto("about:blank");
     await page.goto(`${site.origin}/${path}`);
     await expect(page.locator(name === "nomination" ? "#nominationCollector h3" : "main h2")).toBeVisible();
@@ -773,6 +980,14 @@ test("no window width makes the pages scroll sideways", async ({ browser }) => {
   await page.goto(`${site.origin}/my-devices.html`);
   await expect(page.locator("#deviceList .collector-device")).toBeVisible();
   wide.push(...await measure("devices"));
+  await page.goto(`${site.origin}/my-profile.html`);
+  await expect(page.locator("#myProfileEditor")).toBeVisible();
+  wide.push(...await measure("profile"));
+  for (const path of ["my-nominations.html", "public-auth.html"]) {
+    await page.goto(`${site.origin}/${path}`);
+    await expect(page.locator("main h2")).toBeVisible();
+    wide.push(...await measure(path));
+  }
   expect(wide).toEqual([]);
   await page.context().close();
 });
