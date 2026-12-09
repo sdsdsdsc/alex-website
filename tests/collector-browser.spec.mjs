@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { addExif, admin, buildExif, drawPhotograph, hasCollectorService, isolate, startSite } from "./collector-harness.mjs";
+import { addExif, admin, buildExif, drawDarkScreen, drawPhotograph, hasCollectorService, isolate, startSite } from "./collector-harness.mjs";
 import { getCollectorNominationId, getShortRecordId } from "../heritage-engine/collector-records.js";
 
 test.describe.configure({ mode: "serial" });
@@ -353,9 +353,10 @@ test("HEIC, Fuji RAF and damaged files are read or refused without breaking the 
     ["DSCF1.RAF", Buffer.concat([header, jpeg])],
     ["DSCF2.RAF", cut],
     ["broken.jpg", jpeg.subarray(0, 40)],
-    ["empty.jpg", Buffer.alloc(0)]
+    ["empty.jpg", Buffer.alloc(0)],
+    ["dark.png", await drawDarkScreen(page)]
   ].map(([name, data]) => [name, data.toString("base64")]));
-  const [heic, raf, cutRaf, broken, empty] = results;
+  const [heic, raf, cutRaf, broken, empty, dark] = results;
   expect(heic).toMatchObject({ camera: "Apple iPhone 15", capturedLocal: "2026-11-28T09:12:00", offsetMinutes: 480, timeSource: "exif" });
   expect(heic.lat).toBeCloseTo(27.6213, 4);
   expect(heic.lng).toBeCloseTo(113.8522, 4);
@@ -364,6 +365,7 @@ test("HEIC, Fuji RAF and damaged files are read or refused without breaking the 
   expect(cutRaf).toMatchObject({ timeSource: "file-modified", preview: false });
   expect(broken).toMatchObject({ timeSource: "file-modified", preview: false });
   expect(empty.problem).toContain("empty");
+  expect(dark.recordReference).toBe(ID(0));
   await page.context().close();
 });
 

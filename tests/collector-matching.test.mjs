@@ -45,7 +45,7 @@ function photo(timeMs, options = {}) {
   const tags = { Make: "Test", Model: model };
   if (time) tags.DateTimeOriginal = local.replace("T", " ").replaceAll("-", ":");
   if (time && offset) tags.OffsetTimeOriginal = `${zone < 0 ? "-" : "+"}${String(Math.floor(Math.abs(zone) / 60)).padStart(2, "0")}:00`;
-  if (place) Object.assign(tags, { latitude: place.lat, longitude: place.lng });
+  if (place) Object.assign(tags, { latitude: place.lat, longitude: place.lng, GPSHPositioningError: place.accuracy });
   const original = buildOriginalMetadata({ name: name || `IMG_${serial}.JPG`, size: 1000 + serial, type: "image/jpeg", lastModified: options.lastModified ?? 0 }, tags);
   return { id: `p${serial}`, original, camera: getCameraName(original), role, reference };
 }
@@ -166,6 +166,8 @@ test("photo metadata is read in order of trust and never invented", () => {
   assert.equal(buildOriginalMetadata({ ...file, lastModified: 0 }, {}).timeSource, "none");
   assert.equal(buildOriginalMetadata(file, { DateTimeOriginal: "0000:00:00 00:00:00" }).timeSource, "file-modified");
   assert.equal("lat" in buildOriginalMetadata(file, { latitude: 0, longitude: 0 }), false);
+  assert.equal("lat" in buildOriginalMetadata(file, { latitude: 10, longitude: 20, GPSHPositioningError: 3600 }), false);
+  assert.equal(buildOriginalMetadata(file, { latitude: 10, longitude: 20, GPSHPositioningError: 12 }).lat, 10);
   assert.equal(buildOriginalMetadata(file, { latitude: 10, longitude: 20, GPSAltitude: 5, GPSAltitudeRef: new Uint8Array([1]) }).altitude, -5);
   assert.equal(parseExifDate("2026:02:30 10:00:00"), "");
   assert.equal(parseExifOffset("-03:30"), -210);
@@ -261,6 +263,20 @@ test("an evenly spaced day gives no clock correction, because several would fit"
   const records = Array.from({ length: 8 }, (_, i) => record(random(i + 1), START + i * 18 * 60000, 10, 120));
   const photos = records.map((point) => photo(point.timeMs + 60000, { fastS: 7 * 3600 }));
   assert.equal(proposeClockCorrection(photos, records, { offsetMinutes: ZONE }), null);
+});
+
+test("a phone that only knows its rough position is matched by record ID and time", () => {
+  const next = random(77);
+  const point = record(next, START, 10, 20);
+  const place = { lat: 10.004, lng: 20, accuracy: 3600 };   // about 440 m off
+  const screen = photo(START + 60000, { offset: true, place, role: "record-id", reference: getShortRecordId(point.id) });
+  const scene = photo(START + 120000, { offset: true, place });
+  const together = suggestMatches([screen, scene], [point]);
+  assert.equal(together.get(screen.id).best.method, "record-id");
+  assert.deepEqual([together.get(scene.id).status, together.get(scene.id).best.method], ["suggested", "record-id-sequence"]);
+  assert.equal(suggestMatches([scene], [point]).get(scene.id).best.method, "time");
+  const exact = photo(START + 120000, { offset: true, place: { ...place, accuracy: 10 } });
+  assert.equal(suggestMatches([exact], [point]).get(exact.id).status, "unmatched", "an exact position that far away still counts");
 });
 
 test("an unreadable or unknown record ID stops the sequence instead of continuing the last one", () => {

@@ -37,6 +37,10 @@ function parseExifOffset(value) {
   return minutes <= 900 ? (match[1] === "-" ? -minutes : minutes) : null;
 }
 
+// A phone that may not use its exact location writes a position that can be kilometres off, and says so.
+// Further off than this, it cannot tell neighbouring places apart and counts as no position.
+const ROUGH_POSITION_METERS = 150;
+
 const toNumber = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
 function parseGpsTime(tags) {
@@ -75,8 +79,9 @@ function buildOriginalMetadata(file, tags = {}, extra = {}) {
 
   const lat = toNumber(tags.latitude);
   const lng = toNumber(tags.longitude);
+  const rough = toNumber(tags.GPSHPositioningError) > ROUGH_POSITION_METERS;
   // Cameras without a fix often write 0, 0.
-  if (lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0)) {
+  if (!rough && lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0)) {
     Object.assign(original, { lat, lng });
     const altitude = toNumber(tags.GPSAltitude);
     const below = Number(tags.GPSAltitudeRef?.[0] ?? tags.GPSAltitudeRef) === 1;

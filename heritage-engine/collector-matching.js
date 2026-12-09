@@ -53,7 +53,7 @@ function comparePhotoWithRecord(photo, record, settings) {
   } else if (timeFits && placeCost === null) {
     method = "time";
     cost = timeCost;
-    reasons.push("The photograph has no GPS position, so only the time was compared");
+    reasons.push("The photograph has no exact GPS position, so only the time was compared");
   } else if (placeFits && timeCost === null) {
     method = "location";
     cost = placeCost;

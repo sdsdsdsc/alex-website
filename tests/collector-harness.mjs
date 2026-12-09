@@ -169,6 +169,29 @@ function drawPhotograph(page, { seed, label, code = false }) {
   }, [seed, label, code ? CODE : null]).then((base64) => Buffer.from(base64, "base64"));
 }
 
+/** The record ID screen in a dark room, where camera noise surrounds the bright screen. */
+function drawDarkScreen(page) {
+  return page.evaluate((rows) => {
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [1500, 2000];
+    const c = canvas.getContext("2d");
+    const noise = c.createImageData(1500, 2000);
+    for (let i = 0, state = 1; i < noise.data.length; i += 4) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      noise.data.fill(((state >>> 24) / 255) * 60, i, i + 3);
+      noise.data[i + 3] = 255;
+    }
+    c.putImageData(noise, 0, 0);
+    c.translate(760, 950);
+    c.rotate(0.14);
+    c.fillStyle = "#fff";
+    c.fillRect(-158, -210, 315, 504);
+    c.fillStyle = "#000";
+    rows.forEach((row, y) => [...row].forEach((cell, x) => cell === "#" && c.fillRect(x * 10 - 105, y * 10 - 105, 10.5, 10.5)));
+    return canvas.toDataURL("image/png").split(",")[1];
+  }, CODE.slice(1)).then((base64) => Buffer.from(base64, "base64"));
+}
+
 /** The TIFF block of EXIF data for invented camera details. Missing values are left out, as real cameras do. */
 function buildExif({ make, model, local, offset, lat, lng, altitude, orientation = 1 }) {
   const text = (value) => ({ type: 2, count: value.length + 1, data: Buffer.from(`${value}\0`) });
@@ -223,4 +246,4 @@ function addExif(jpeg, details) {
 
 const hasCollectorService = () => Boolean(process.env.COLLECTOR_REPO && existsSync(join(process.env.COLLECTOR_REPO, "service/test/server.mjs")));
 
-export { AUTH, FIRESTORE, PROJECT, SERVICE, addExif, admin, buildExif, drawPhotograph, hasCollectorService, isolate, startSite };
+export { AUTH, FIRESTORE, PROJECT, SERVICE, addExif, admin, buildExif, drawDarkScreen, drawPhotograph, hasCollectorService, isolate, startSite };
